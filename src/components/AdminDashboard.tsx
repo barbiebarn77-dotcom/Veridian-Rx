@@ -69,11 +69,13 @@ import { ExpiryTrackerView } from './ExpiryTrackerView';
 import { MedicineModal } from './MedicineModal';
 import { OnlinePricePanel } from './OnlinePricePanel';
 import { ProductReferenceView } from './ProductReferenceView';
+import { RetailPricingView } from './RetailPricingView';
 import { SalesAnalyticsView } from './SalesAnalyticsView';
 
 export type AdminSection =
   | 'inventory'
   | 'product_reference'
+  | 'retail_pricing'
   | 'expiry_tracker'
   | 'analytics'
   | 'sales_history'
@@ -618,6 +620,10 @@ export function AdminDashboard({
         />
       </>
     );
+  }
+
+  if (section === 'retail_pricing') {
+    return <RetailPricingView medicines={medicines} />;
   }
 
   if (section === 'expiry_tracker') {

@@ -291,6 +291,40 @@ export async function updateMedicine(
   }
 }
 
+export async function bulkUpdateMedicinePrices(
+  priceUpdates: Array<{ id: string; sellingPrice: number }>
+): Promise<number> {
+  if (priceUpdates.length === 0) return 0;
+
+  let updatedCount = 0;
+  const CHUNK_SIZE = 400;
+
+  for (let i = 0; i < priceUpdates.length; i += CHUNK_SIZE) {
+    const chunk = priceUpdates.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+
+    for (const item of chunk) {
+      const cleanPrice = Math.max(
+        0,
+        Math.min(1000000, Number(Number(item.sellingPrice).toFixed(2)) || 0)
+      );
+      batch.update(doc(db, 'medicines', item.id), {
+        sellingPrice: cleanPrice,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+      updatedCount += chunk.length;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'medicines');
+    }
+  }
+
+  return updatedCount;
+}
+
 export async function deleteMedicine(medicineId: string): Promise<void> {
   const path = `medicines/${medicineId}`;
   try {

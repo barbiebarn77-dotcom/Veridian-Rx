@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Tag,
   Users,
   X,
 } from 'lucide-react';
@@ -328,6 +329,8 @@ function PharmacyWorkspace() {
       ? 'Admin Panel / Inventory & Batches'
       : effectiveView.section === 'product_reference'
       ? 'Admin Panel / Product Reference'
+      : effectiveView.section === 'retail_pricing'
+      ? 'Admin Panel / Retail Pricing'
       : effectiveView.section === 'expiry_tracker'
       ? 'Admin Panel / Expiry Monitor (12M → Days)'
       : effectiveView.section === 'analytics'
@@ -395,6 +398,36 @@ function PharmacyWorkspace() {
               >
                 {PH_DRUG_FORMULARY.length}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setView({ panel: 'admin', section: 'retail_pricing' });
+                setMobileNavOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+                effectiveView.panel === 'admin' &&
+                effectiveView.section === 'retail_pricing'
+                  ? 'bg-emerald-700 text-white'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Tag className="w-4 h-4 shrink-0" />
+                <span className="truncate">Retail Pricing</span>
+              </span>
+              {medicines.length > 0 && (
+                <span
+                  className={`font-mono text-[11px] px-1.5 py-0.5 rounded tabular-nums shrink-0 ${
+                    effectiveView.panel === 'admin' &&
+                    effectiveView.section === 'retail_pricing'
+                      ? 'bg-emerald-800 text-emerald-100'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {medicines.length}
+                </span>
+              )}
             </button>
             <button
               type="button"
