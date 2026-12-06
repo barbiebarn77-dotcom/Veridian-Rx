@@ -5,6 +5,7 @@ import {
   Camera,
   Database,
   Edit3,
+  Globe,
   ImagePlus,
   LayoutGrid,
   Link2,
@@ -53,6 +54,10 @@ import {
   voidSale,
 } from '../services/pharmacyService';
 import {
+  fetchOnlinePriceSuggestion,
+  OnlinePriceSuggestion,
+} from '../services/priceSuggestionService';
+import {
   Medicine,
   MedicineFormValues,
   SaleRecord,
@@ -62,6 +67,7 @@ import {
 } from '../types/pharmacy';
 import { ExpiryTrackerView } from './ExpiryTrackerView';
 import { MedicineModal } from './MedicineModal';
+import { OnlinePricePanel } from './OnlinePricePanel';
 import { ProductReferenceView } from './ProductReferenceView';
 import { SalesAnalyticsView } from './SalesAnalyticsView';
 
@@ -137,6 +143,11 @@ export function AdminDashboard({
   const [processingImage, setProcessingImage] = useState(false);
   const [savingImage, setSavingImage] = useState(false);
   const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [priceCheckMed, setPriceCheckMed] = useState<Medicine | null>(null);
+  const [priceSuggestion, setPriceSuggestion] = useState<OnlinePriceSuggestion | null>(null);
+  const [checkingPrice, setCheckingPrice] = useState(false);
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const [applyingPrice, setApplyingPrice] = useState(false);
 
   const [salesSearch, setSalesSearch] = useState('');
   const [salesDateFilter, setSalesDateFilter] = useState('');
@@ -489,6 +500,63 @@ export function AdminDashboard({
       );
     } finally {
       setSavingImage(false);
+    }
+  };
+
+  const handleOpenInventoryPriceCheck = async (
+    med: Medicine,
+    forceRefresh = false
+  ) => {
+    setPriceCheckMed(med);
+    setPriceError(null);
+    if (forceRefresh || priceCheckMed?.id !== med.id) {
+      setPriceSuggestion(null);
+    }
+
+    setCheckingPrice(true);
+    try {
+      const result = await fetchOnlinePriceSuggestion(
+        {
+          name: med.name,
+          genericName: med.genericName,
+          strength: med.strength,
+          dosageForm: med.dosageForm,
+          manufacturer: med.manufacturer,
+          banigPerBox: med.banigPerBox,
+          pcsPerBanig: med.pcsPerBanig,
+          costPrice: med.costPrice,
+          currentSellingPrice: med.sellingPrice,
+        },
+        { forceRefresh }
+      );
+      setPriceSuggestion(result);
+    } catch (err) {
+      setPriceError(
+        err instanceof Error ? err.message : 'Unable to check online pharmacy prices.'
+      );
+    } finally {
+      setCheckingPrice(false);
+    }
+  };
+
+  const handleApplyInventoryOnlinePrice = async (newSellingPrice: number) => {
+    if (!priceCheckMed) return;
+    setApplyingPrice(true);
+    setPriceError(null);
+    try {
+      await updateMedicine(priceCheckMed.id, { sellingPrice: newSellingPrice });
+      setCatalogNotice(
+        `Updated retail price of ${priceCheckMed.name} (${priceCheckMed.strength}) to ${formatCurrency(newSellingPrice)} / pc based on online SRP.`
+      );
+      setPriceCheckMed((prev) =>
+        prev ? { ...prev, sellingPrice: newSellingPrice } : null
+      );
+    } catch (err) {
+      setPriceError(
+        err instanceof Error ? err.message : 'Failed to update retail price.'
+      );
+    } finally {
+      setApplyingPrice(false);
     }
   };
 
@@ -1775,6 +1843,15 @@ export function AdminDashboard({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleOpenInventoryPriceCheck(med)}
+                          title="Check online suggested price"
+                          aria-label="Check online suggested price"
+                          className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             setEditingMed(med);
                             setSelectedReferenceItem(null);
@@ -2305,6 +2382,14 @@ export function AdminDashboard({
                               </button>
                               <button
                                 type="button"
+                                onClick={() => handleOpenInventoryPriceCheck(med)}
+                                title="Check online suggested price"
+                                className="p-1.5 text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Globe className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => {
                                   setEditingMed(med);
                                   setModalOpen(true);
@@ -2535,19 +2620,113 @@ export function AdminDashboard({
                 </span>
               </div>
               {previewImage.medicine && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = previewImage.medicine!;
-                    setPreviewImage(null);
-                    openInventoryImageEditor(target);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  Change / Upload Pic
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = previewImage.medicine!;
+                      setPreviewImage(null);
+                      handleOpenInventoryPriceCheck(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    Online Price
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = previewImage.medicine!;
+                      setPreviewImage(null);
+                      openInventoryImageEditor(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    Change / Upload Pic
+                  </button>
+                </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Online Suggested Price Check Modal */}
+      {priceCheckMed && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !applyingPrice && setPriceCheckMed(null)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 cursor-default"
+          >
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 truncate">
+                  {priceCheckMed.name} · {priceCheckMed.strength}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {priceCheckMed.genericName} · Current Retail{' '}
+                  {formatCurrency(priceCheckMed.sellingPrice)} / pc · SKU {priceCheckMed.sku}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={applyingPrice}
+                onClick={() => setPriceCheckMed(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg cursor-pointer transition-colors"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <OnlinePricePanel
+                suggestion={priceSuggestion}
+                loading={checkingPrice}
+                error={priceError}
+                currentSellingPrice={priceCheckMed.sellingPrice}
+                currentCostPrice={priceCheckMed.costPrice}
+                onRefresh={() => handleOpenInventoryPriceCheck(priceCheckMed, true)}
+                onApplySellingPrice={handleApplyInventoryOnlinePrice}
+                applySellingLabel={
+                  priceSuggestion
+                    ? `Update Retail Price to ${formatCurrency(priceSuggestion.suggestedSellingPrice)}`
+                    : undefined
+                }
+                applying={applyingPrice}
+              />
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={applyingPrice}
+                onClick={() => setPriceCheckMed(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={applyingPrice}
+                onClick={() => {
+                  const target = priceCheckMed;
+                  setPriceCheckMed(null);
+                  setEditingMed(target);
+                  setSelectedReferenceItem(null);
+                  setModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Open Full Batch Edit
+              </button>
             </div>
           </div>
         </div>

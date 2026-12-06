@@ -3,6 +3,7 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  Globe,
   ImagePlus,
   Link2,
   Maximize2,
@@ -27,7 +28,12 @@ import {
   removeReferenceImageOverride,
   saveReferenceImageOverride,
 } from '../lib/referenceImageStore';
+import {
+  fetchOnlinePriceSuggestion,
+  OnlinePriceSuggestion,
+} from '../services/priceSuggestionService';
 import { Medicine } from '../types/pharmacy';
+import { OnlinePricePanel } from './OnlinePricePanel';
 
 interface ProductReferenceViewProps {
   medicines: Medicine[];
@@ -53,6 +59,10 @@ export function ProductReferenceView({
   const [draftImageUrl, setDraftImageUrl] = useState('');
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const [processingImage, setProcessingImage] = useState(false);
+  const [priceCheckItem, setPriceCheckItem] = useState<DrugReferenceEntry | null>(null);
+  const [priceSuggestion, setPriceSuggestion] = useState<OnlinePriceSuggestion | null>(null);
+  const [checkingPrice, setCheckingPrice] = useState(false);
+  const [priceError, setPriceError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const getEffectiveImage = (entry: DrugReferenceEntry): string | undefined => {
@@ -235,6 +245,45 @@ export function ProductReferenceView({
   const handleSelectDepartment = (deptId: PharmacyDepartmentId) => {
     setDepartmentFilter(deptId);
     setSubcategoryFilter('All');
+  };
+
+  const handleOpenPriceCheck = async (
+    entry: DrugReferenceEntry,
+    forceRefresh = false
+  ) => {
+    setPriceCheckItem(entry);
+    setPriceError(null);
+    if (forceRefresh) {
+      setPriceSuggestion(null);
+    } else if (priceCheckItem?.sku !== entry.sku) {
+      setPriceSuggestion(null);
+    }
+
+    setCheckingPrice(true);
+    try {
+      const result = await fetchOnlinePriceSuggestion(
+        {
+          name: entry.name,
+          genericName: entry.genericName,
+          strength: entry.strength,
+          dosageForm: entry.dosageForm,
+          manufacturer: entry.manufacturer,
+          packagingLabel: entry.packagingLabel,
+          banigPerBox: entry.banigPerBox,
+          pcsPerBanig: entry.pcsPerBanig,
+          costPrice: entry.costPrice,
+          currentSellingPrice: entry.sellingPrice,
+        },
+        { forceRefresh }
+      );
+      setPriceSuggestion(result);
+    } catch (err) {
+      setPriceError(
+        err instanceof Error ? err.message : 'Unable to check online pharmacy prices.'
+      );
+    } finally {
+      setCheckingPrice(false);
+    }
   };
 
   return (
@@ -536,12 +585,23 @@ export function ProductReferenceView({
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
-                  <div className="tabular-nums">
-                    <p className="text-sm font-mono font-bold text-slate-900">
-                      {formatCurrency(item.sellingPrice)}
-                      <span className="text-[11px] font-normal text-slate-500"> / pc</span>
-                    </p>
-                    <p className="text-[11px] text-slate-500">
+                  <div className="tabular-nums min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-sm font-mono font-bold text-slate-900">
+                        {formatCurrency(item.sellingPrice)}
+                        <span className="text-[11px] font-normal text-slate-500"> / pc</span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPriceCheck(item)}
+                        title="Check online suggested price"
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors cursor-pointer shrink-0"
+                      >
+                        <Globe className="w-2.5 h-2.5" />
+                        Online SRP
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-500 truncate">
                       Cost {formatCurrency(item.costPrice)} · Bay {item.storageLocation}
                     </p>
                   </div>
@@ -748,7 +808,19 @@ export function ProductReferenceView({
                   {formatCurrency(previewItem.sellingPrice)} / pc
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewItem;
+                    setPreviewItem(null);
+                    handleOpenPriceCheck(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  Online SRP
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -774,6 +846,90 @@ export function ProductReferenceView({
                   Add to Stock
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Online Suggested Price Check Modal */}
+      {priceCheckItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPriceCheckItem(null)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 cursor-default"
+          >
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 truncate">
+                  {priceCheckItem.name} · {priceCheckItem.strength}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {priceCheckItem.genericName} · Reference Price{' '}
+                  {formatCurrency(priceCheckItem.sellingPrice)} / pc
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPriceCheckItem(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg cursor-pointer transition-colors"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <OnlinePricePanel
+                suggestion={priceSuggestion}
+                loading={checkingPrice}
+                error={priceError}
+                currentSellingPrice={priceCheckItem.sellingPrice}
+                currentCostPrice={priceCheckItem.costPrice}
+                onRefresh={() => handleOpenPriceCheck(priceCheckItem, true)}
+                applySellingLabel={
+                  priceSuggestion
+                    ? `Add to Stock at ${formatCurrency(priceSuggestion.suggestedSellingPrice)}`
+                    : undefined
+                }
+                onApplySellingPrice={(suggestedPrice) => {
+                  const chosen = withEffectiveImage(priceCheckItem);
+                  setPriceCheckItem(null);
+                  onAddFromReference({
+                    ...chosen,
+                    sellingPrice: suggestedPrice,
+                    ...(priceSuggestion?.suggestedCostPrice
+                      ? { costPrice: priceSuggestion.suggestedCostPrice }
+                      : {}),
+                  });
+                }}
+              />
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setPriceCheckItem(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen = withEffectiveImage(priceCheckItem);
+                  setPriceCheckItem(null);
+                  onAddFromReference(chosen);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+              >
+                <PackagePlus className="w-3.5 h-3.5" />
+                Add with Reference Price ({formatCurrency(priceCheckItem.sellingPrice)})
+              </button>
             </div>
           </div>
         </div>

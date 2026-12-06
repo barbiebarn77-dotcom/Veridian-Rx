@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Calendar, CheckCircle2, Loader2, Package, Search, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  Globe,
+  Loader2,
+  Package,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   DrugReferenceEntry,
   PH_DRUG_FORMULARY,
@@ -22,11 +31,16 @@ import {
 } from '../lib/pharmacyUtils';
 import { getReferenceImageOverride } from '../lib/referenceImageStore';
 import {
+  fetchOnlinePriceSuggestion,
+  OnlinePriceSuggestion,
+} from '../services/priceSuggestionService';
+import {
   DosageForm,
   Medicine,
   MedicineFormValues,
   ProductClassification,
 } from '../types/pharmacy';
+import { OnlinePricePanel } from './OnlinePricePanel';
 
 interface MedicineModalProps {
   open: boolean;
@@ -223,6 +237,9 @@ export function MedicineModal({
   const [searchingDrugs, setSearchingDrugs] = useState(false);
   const [drugSearchError, setDrugSearchError] = useState<string | null>(null);
   const [drugSearchResults, setDrugSearchResults] = useState<DrugSearchResult[]>([]);
+  const [priceSuggestion, setPriceSuggestion] = useState<OnlinePriceSuggestion | null>(null);
+  const [checkingOnlinePrice, setCheckingOnlinePrice] = useState(false);
+  const [onlinePriceError, setOnlinePriceError] = useState<string | null>(null);
 
   if (!open) return null;
 
@@ -369,7 +386,45 @@ export function MedicineModal({
     const overrideImg = getReferenceImageOverride(item.sku);
     setDrugSearchResults([]);
     setDrugSearchError(null);
+    setPriceSuggestion(null);
+    setOnlinePriceError(null);
     setSelectedDrugDetails(overrideImg ? { ...item, imageUrl: overrideImg } : item);
+  };
+
+  const handleCheckOnlinePrice = async (forceRefresh = false) => {
+    const productName = form.name.trim();
+    const genericName = form.genericName.trim();
+    if (!productName && !genericName) {
+      setOnlinePriceError('Enter a product or generic name above first to check online prices.');
+      return;
+    }
+
+    setCheckingOnlinePrice(true);
+    setOnlinePriceError(null);
+    try {
+      const result = await fetchOnlinePriceSuggestion(
+        {
+          name: productName || genericName,
+          genericName,
+          strength: form.strength.trim(),
+          dosageForm: form.dosageForm,
+          manufacturer: form.manufacturer.trim(),
+          packagingLabel: selectedDrugDetails?.packagingLabel,
+          banigPerBox: safeBanigPerBox,
+          pcsPerBanig: safePcsPerBanig,
+          costPrice: form.costPrice,
+          currentSellingPrice: form.sellingPrice,
+        },
+        { forceRefresh }
+      );
+      setPriceSuggestion(result);
+    } catch (err) {
+      setOnlinePriceError(
+        err instanceof Error ? err.message : 'Unable to check online pharmacy prices.'
+      );
+    } finally {
+      setCheckingOnlinePrice(false);
+    }
   };
 
   const safeBoxes = Math.max(0, Math.round(Number(form.boxCount ?? 0) || 0));
@@ -983,67 +1038,99 @@ export function MedicineModal({
             )}
           </div>
 
-          <div className="pt-4 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Min Threshold (Pcs)
-              </label>
-              <input
-                type="number"
-                required
-                min={0}
-                max={100000}
-                value={form.minStockLevel}
-                onChange={(e) =>
-                  setForm({ ...form, minStockLevel: Number(e.target.value) })
-                }
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-              />
+          <div className="pt-4 border-t border-slate-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-800">
+                Stock Threshold, Pricing &amp; Expiration
+              </p>
+              <button
+                type="button"
+                disabled={checkingOnlinePrice}
+                onClick={() => handleCheckOnlinePrice(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {checkingOnlinePrice ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Globe className="w-3.5 h-3.5" />
+                )}
+                {checkingOnlinePrice ? 'Checking Online SRP...' : 'Suggest Price Online'}
+              </button>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Cost / Pc (₱)
-              </label>
-              <input
-                type="number"
-                required
-                min={0}
-                step="0.01"
-                value={form.costPrice}
-                onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value) })}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-              />
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Min Threshold (Pcs)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={100000}
+                  value={form.minStockLevel}
+                  onChange={(e) =>
+                    setForm({ ...form, minStockLevel: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Cost / Pc (₱)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  step="0.01"
+                  value={form.costPrice}
+                  onChange={(e) => setForm({ ...form, costPrice: Number(e.target.value) })}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Retail / Pc (₱)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  step="0.01"
+                  value={form.sellingPrice}
+                  onChange={(e) =>
+                    setForm({ ...form, sellingPrice: Number(e.target.value) })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                />
+              </div>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Expiration Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={form.expirationDate}
+                  onChange={(e) =>
+                    setForm({ ...form, expirationDate: e.target.value })
+                  }
+                  className="w-full px-2.5 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Retail / Pc (₱)
-              </label>
-              <input
-                type="number"
-                required
-                min={0}
-                step="0.01"
-                value={form.sellingPrice}
-                onChange={(e) =>
-                  setForm({ ...form, sellingPrice: Number(e.target.value) })
-                }
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-              />
-            </div>
-            <div className="col-span-2 sm:col-span-1">
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Expiration Date
-              </label>
-              <input
-                type="date"
-                required
-                value={form.expirationDate}
-                onChange={(e) =>
-                  setForm({ ...form, expirationDate: e.target.value })
-                }
-                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-              />
-            </div>
+
+            <OnlinePricePanel
+              suggestion={priceSuggestion}
+              loading={checkingOnlinePrice}
+              error={onlinePriceError}
+              currentSellingPrice={form.sellingPrice}
+              currentCostPrice={form.costPrice}
+              onRefresh={() => handleCheckOnlinePrice(true)}
+              onApplySellingPrice={(price) => setForm((prev) => ({ ...prev, sellingPrice: price }))}
+              onApplyCostPrice={(cost) => setForm((prev) => ({ ...prev, costPrice: cost }))}
+            />
           </div>
 
           {/* Live Remaining Stock & Expiration Status */}
