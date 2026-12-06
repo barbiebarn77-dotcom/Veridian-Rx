@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <rect width="120" height="120" rx="14" fill="#f8fafc"/>
+  <rect x="14" y="16" width="92" height="88" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <rect x="15" y="17" width="90" height="52" rx="6" fill="#1e3a8a"/>
+  <rect x="15" y="61" width="90" height="8" fill="#f59e0b"/>
+  <text x="60" y="38" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900" font-size="12" fill="#fbbf24" letter-spacing="1">ADVIL</text>
+  <text x="60" y="52" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="7.5" fill="#ffffff">Ibuprofen Relief</text>
+  <rect x="22" y="74" width="76" height="15" rx="4" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="60" y="85" text-anchor="middle" font-family="Arial,sans-serif" font-weight="800" font-size="8" fill="#1e40af">400 mg Tablets</text>
+  <text x="60" y="98" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="6.5" fill="#047857">OTC Pain &amp; Fever</text>
+</svg>
