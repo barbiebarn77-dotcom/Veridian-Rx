@@ -11,6 +11,7 @@ import {
   StockStatus,
 } from '../types/pharmacy';
 import { PH_DRUG_FORMULARY } from './drugFormulary';
+import { getReferenceImageOverride } from './referenceImageStore';
 
 export const PRODUCT_CLASSIFICATIONS: ProductClassification[] = [
   'Branded (Rx)',
@@ -449,6 +450,10 @@ export function resolveMedicineImageUrl(medicine?: {
 }): string {
   if (medicine?.imageUrl && medicine.imageUrl.trim() !== '') {
     return medicine.imageUrl.trim();
+  }
+  const customOverride = getReferenceImageOverride(medicine?.sku);
+  if (customOverride) {
+    return customOverride;
   }
   if (!medicine?.name) {
     return '';

@@ -136,6 +136,10 @@
           "minLength": 1,
           "maxLength": 40
         },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500000
+        },
         "quantity": {
           "type": "integer"
         },

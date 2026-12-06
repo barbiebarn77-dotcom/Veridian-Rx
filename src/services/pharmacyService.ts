@@ -215,7 +215,7 @@ function sanitizeMedicinePayload(values: MedicineFormValues) {
     batchNumber: values.batchNumber.trim().toUpperCase().slice(0, 50),
     manufacturer: values.manufacturer.trim().slice(0, 100),
     storageLocation: values.storageLocation.trim().slice(0, 40),
-    imageUrl: values.imageUrl?.trim() || '',
+    imageUrl: values.imageUrl?.trim().slice(0, 500000) || '',
     quantity: Math.max(0, Math.min(1000000, Math.round(Number(values.quantity) || 0))),
     boxCount: Math.max(0, Math.min(100000, Math.round(Number(values.boxCount ?? 0) || 0))),
     banigPerBox: Math.max(1, Math.min(1000, Math.round(Number(values.banigPerBox ?? 1) || 1))),
@@ -273,7 +273,7 @@ export async function updateMedicine(
   if (values.batchNumber !== undefined) updates.batchNumber = values.batchNumber.trim().toUpperCase().slice(0, 50);
   if (values.manufacturer !== undefined) updates.manufacturer = values.manufacturer.trim().slice(0, 100);
   if (values.storageLocation !== undefined) updates.storageLocation = values.storageLocation.trim().slice(0, 40);
-  if (values.imageUrl !== undefined) updates.imageUrl = values.imageUrl.trim();
+  if (values.imageUrl !== undefined) updates.imageUrl = values.imageUrl.trim().slice(0, 500000);
   if (values.quantity !== undefined) updates.quantity = Math.max(0, Math.min(1000000, Math.round(Number(values.quantity) || 0)));
   if (values.boxCount !== undefined) updates.boxCount = Math.max(0, Math.min(100000, Math.round(Number(values.boxCount) || 0)));
   if (values.banigPerBox !== undefined) updates.banigPerBox = Math.max(1, Math.min(1000, Math.round(Number(values.banigPerBox) || 1)));

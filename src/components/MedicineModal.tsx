@@ -16,6 +16,7 @@ import {
   PHARMACEUTICAL_MANUFACTURERS,
   PRODUCT_CLASSIFICATIONS,
 } from '../lib/pharmacyUtils';
+import { getReferenceImageOverride } from '../lib/referenceImageStore';
 import {
   DosageForm,
   Medicine,
@@ -131,6 +132,7 @@ export function MedicineModal({
         batchNumber: editingMedicine.batchNumber,
         manufacturer: editingMedicine.manufacturer,
         storageLocation: editingMedicine.storageLocation,
+        imageUrl: editingMedicine.imageUrl || getReferenceImageOverride(editingMedicine.sku) || '',
         quantity: editingMedicine.quantity,
         boxCount: computedBoxes,
         banigPerBox,
@@ -154,6 +156,10 @@ export function MedicineModal({
           .replace(/[^a-zA-Z]/g, '')
           .toUpperCase()
           .slice(0, 3) || 'MED';
+      const resolvedImage =
+        getReferenceImageOverride(initialReferenceItem.sku) ||
+        initialReferenceItem.imageUrl ||
+        '';
 
       return {
         name: initialReferenceItem.name,
@@ -166,6 +172,7 @@ export function MedicineModal({
         batchNumber: `B${String(new Date().getFullYear()).slice(-2)}-${wordCode}-01`,
         manufacturer: initialRefManufacturer.matched || initialReferenceItem.manufacturer,
         storageLocation: initialReferenceItem.storageLocation || 'Bay A-01',
+        imageUrl: resolvedImage,
         quantity: nextQty,
         boxCount: nextBoxes,
         banigPerBox: nextBanig,
@@ -212,7 +219,11 @@ export function MedicineModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedDrugDetails, setSelectedDrugDetails] = useState<DrugSearchResult | null>(
-    () => (editingMedicine ? null : initialReferenceItem)
+    () => {
+      if (editingMedicine || !initialReferenceItem) return null;
+      const overrideImg = getReferenceImageOverride(initialReferenceItem.sku);
+      return overrideImg ? { ...initialReferenceItem, imageUrl: overrideImg } : initialReferenceItem;
+    }
   );
 
   const [drugSearchQuery, setDrugSearchQuery] = useState('');
@@ -333,6 +344,9 @@ export function MedicineModal({
         ? prev.batchNumber
         : `B${String(new Date().getFullYear()).slice(-2)}-${wordCode}-01`;
 
+      const effectiveImageUrl =
+        getReferenceImageOverride(nextSku) || item.imageUrl || prev.imageUrl || '';
+
       return {
         ...prev,
         name: item.name,
@@ -345,6 +359,7 @@ export function MedicineModal({
         strength: item.strength,
         manufacturer: matchedManufacturer || mfrRaw || prev.manufacturer,
         storageLocation: item.storageLocation || prev.storageLocation,
+        imageUrl: effectiveImageUrl,
         boxCount: nextBoxes,
         banigPerBox: nextBanig,
         pcsPerBanig: nextPcs,
@@ -356,9 +371,10 @@ export function MedicineModal({
       };
     });
 
+    const overrideImg = getReferenceImageOverride(item.sku);
     setDrugSearchResults([]);
     setDrugSearchError(null);
-    setSelectedDrugDetails(item);
+    setSelectedDrugDetails(overrideImg ? { ...item, imageUrl: overrideImg } : item);
   };
 
   const safeBoxes = Math.max(0, Math.round(Number(form.boxCount ?? 0) || 0));
@@ -574,9 +590,9 @@ export function MedicineModal({
                         className="w-full text-left px-3 py-2.5 hover:bg-emerald-50/70 transition-colors flex items-start gap-3 cursor-pointer"
                       >
                         <div className="w-14 h-14 rounded-lg bg-white border border-slate-200 p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
-                          {item.imageUrl ? (
+                          {getReferenceImageOverride(item.sku) || item.imageUrl ? (
                             <img
-                              src={item.imageUrl}
+                              src={getReferenceImageOverride(item.sku) || item.imageUrl}
                               alt={`${item.name} packaging`}
                               className="w-full h-full object-contain"
                             />

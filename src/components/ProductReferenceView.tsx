@@ -1,15 +1,26 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Camera,
   CheckCircle2,
+  ImagePlus,
+  Link2,
   Maximize2,
   Package,
   PackagePlus,
+  RotateCcw,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import { DrugReferenceEntry, PH_DRUG_FORMULARY } from '../lib/drugFormulary';
 import { formatCurrency } from '../lib/pharmacyUtils';
+import {
+  compressImageFileToDataUrl,
+  getReferenceImageOverrides,
+  removeReferenceImageOverride,
+  saveReferenceImageOverride,
+} from '../lib/referenceImageStore';
 import { Medicine } from '../types/pharmacy';
 
 interface ProductReferenceViewProps {
@@ -27,7 +38,28 @@ export function ProductReferenceView({
   const [groupFilter, setGroupFilter] = useState<ReferenceGroupFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [onlyWithImages, setOnlyWithImages] = useState(false);
+
+  const [imageOverrides, setImageOverrides] = useState<Record<string, string>>(() =>
+    getReferenceImageOverrides()
+  );
   const [previewItem, setPreviewItem] = useState<DrugReferenceEntry | null>(null);
+  const [editingImageItem, setEditingImageItem] = useState<DrugReferenceEntry | null>(
+    null
+  );
+  const [draftImageUrl, setDraftImageUrl] = useState('');
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const [processingImage, setProcessingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const getEffectiveImage = (entry: DrugReferenceEntry): string | undefined => {
+    const custom = imageOverrides[entry.sku.trim().toUpperCase()];
+    return custom || entry.imageUrl;
+  };
+
+  const withEffectiveImage = (entry: DrugReferenceEntry): DrugReferenceEntry => {
+    const effective = getEffectiveImage(entry);
+    return effective === entry.imageUrl ? entry : { ...entry, imageUrl: effective };
+  };
 
   const stats = useMemo(() => {
     let rxCount = 0;
@@ -100,7 +132,9 @@ export function ProductReferenceView({
         return false;
       }
 
-      if (onlyWithImages && !entry.imageUrl) {
+      const effectiveImg =
+        imageOverrides[entry.sku.trim().toUpperCase()] || entry.imageUrl;
+      if (onlyWithImages && !effectiveImg) {
         return false;
       }
 
@@ -124,7 +158,7 @@ export function ProductReferenceView({
 
       return haystack.includes(q);
     }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [searchTerm, groupFilter, categoryFilter, onlyWithImages]);
+  }, [searchTerm, groupFilter, categoryFilter, onlyWithImages, imageOverrides]);
 
   const getStockQty = (entry: DrugReferenceEntry): number | null => {
     const skuQty = stockLookup.bySku.get(entry.sku.trim().toLowerCase());
@@ -132,6 +166,63 @@ export function ProductReferenceView({
     const nsKey = `${entry.name.trim().toLowerCase()}|${entry.strength.trim().toLowerCase()}`;
     const nsQty = stockLookup.byNameStrength.get(nsKey);
     return nsQty !== undefined ? nsQty : null;
+  };
+
+  const openImageEditor = (entry: DrugReferenceEntry) => {
+    setEditingImageItem(entry);
+    setDraftImageUrl(getEffectiveImage(entry) || '');
+    setImageUploadError(null);
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setImageUploadError('Please select an image file (PNG, JPG, WebP, or SVG).');
+      return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+      setImageUploadError('Image file is too large. Please choose an image under 10 MB.');
+      return;
+    }
+
+    setProcessingImage(true);
+    setImageUploadError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, 420);
+      setDraftImageUrl(compressed);
+    } catch (err) {
+      setImageUploadError(
+        err instanceof Error ? err.message : 'Unable to process the selected image.'
+      );
+    } finally {
+      setProcessingImage(false);
+    }
+  };
+
+  const handleSavePicture = () => {
+    if (!editingImageItem) return;
+    const clean = draftImageUrl.trim();
+    if (!clean) {
+      setImageUploadError('Please upload an image file or paste a valid image URL.');
+      return;
+    }
+
+    const updated = saveReferenceImageOverride(editingImageItem.sku, clean);
+    setImageOverrides(updated);
+    setEditingImageItem(null);
+    setImageUploadError(null);
+  };
+
+  const handleResetPicture = () => {
+    if (!editingImageItem) return;
+    const updated = removeReferenceImageOverride(editingImageItem.sku);
+    setImageOverrides(updated);
+    setDraftImageUrl(editingImageItem.imageUrl || '');
+    setImageUploadError(null);
   };
 
   return (
@@ -143,7 +234,7 @@ export function ProductReferenceView({
             Product Reference Catalog
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Built-in Philippine pharmacy reference ({stats.total} Rx drugs, OTC medications, and vitamins) ready to auto-fill into inventory.
+            Built-in Philippine pharmacy reference ({stats.total} Rx drugs, OTC medications, and vitamins). Upload or change product photos anytime before adding to stock.
           </p>
         </div>
       </div>
@@ -285,6 +376,8 @@ export function ProductReferenceView({
             const stockQty = getStockQty(item);
             const hasPackagingBreakdown = item.banigPerBox > 1 || item.pcsPerBanig > 1;
             const pcsPerBox = item.banigPerBox * item.pcsPerBanig;
+            const effectiveImg = getEffectiveImage(item);
+            const hasCustomPic = Boolean(imageOverrides[item.sku.trim().toUpperCase()]);
 
             return (
               <div
@@ -292,27 +385,48 @@ export function ProductReferenceView({
                 className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3.5 hover:border-slate-300 transition-colors"
               >
                 <div className="flex items-start gap-3.5">
-                  {item.imageUrl ? (
+                  <div className="shrink-0 flex flex-col items-center gap-1.5">
+                    {effectiveImg ? (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewItem(withEffectiveImage(item))}
+                        className="relative group w-16 h-16 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center overflow-hidden cursor-pointer hover:border-emerald-400 transition-colors"
+                        title="View packaging image"
+                      >
+                        <img
+                          src={effectiveImg}
+                          alt={`${item.name} packaging`}
+                          className="w-full h-full object-contain"
+                        />
+                        <span className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Maximize2 className="w-3.5 h-3.5 text-white drop-shadow" />
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openImageEditor(item)}
+                        className="w-16 h-16 rounded-lg bg-slate-50 border border-dashed border-slate-300 hover:border-emerald-400 hover:bg-emerald-50/40 p-1 flex flex-col items-center justify-center cursor-pointer transition-colors"
+                        title="Upload product image"
+                      >
+                        <Package className="w-5 h-5 text-slate-300" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={() => setPreviewItem(item)}
-                      className="relative group w-16 h-16 rounded-lg bg-white border border-slate-200 p-1 shrink-0 flex items-center justify-center overflow-hidden cursor-pointer hover:border-emerald-400 transition-colors"
-                      title="View packaging image"
+                      onClick={() => openImageEditor(item)}
+                      className={`w-16 inline-flex items-center justify-center gap-1 py-1 text-[10px] font-semibold rounded-md border transition-colors cursor-pointer ${
+                        hasCustomPic
+                          ? 'text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                          : 'text-slate-600 bg-slate-50 border-slate-200 hover:text-emerald-800 hover:bg-emerald-50 hover:border-emerald-200'
+                      }`}
+                      title="Change or upload product picture"
                     >
-                      <img
-                        src={item.imageUrl}
-                        alt={`${item.name} packaging`}
-                        className="w-full h-full object-contain"
-                      />
-                      <span className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                        <Maximize2 className="w-3.5 h-3.5 text-white drop-shadow" />
-                      </span>
+                      <Camera className="w-3 h-3 shrink-0" />
+                      <span>{effectiveImg ? 'Change' : 'Upload'}</span>
                     </button>
-                  ) : (
-                    <div className="w-16 h-16 rounded-lg bg-slate-50 border border-slate-200 p-1 shrink-0 flex items-center justify-center">
-                      <Package className="w-6 h-6 text-slate-300" />
-                    </div>
-                  )}
+                  </div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
@@ -385,7 +499,7 @@ export function ProductReferenceView({
                     )}
                     <button
                       type="button"
-                      onClick={() => onAddFromReference(item)}
+                      onClick={() => onAddFromReference(withEffectiveImage(item))}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer"
                     >
                       <PackagePlus className="w-3.5 h-3.5" />
@@ -396,6 +510,140 @@ export function ProductReferenceView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Change / Upload Picture Modal */}
+      {editingImageItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setEditingImageItem(null)}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200 cursor-default"
+          >
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                  <ImagePlus className="w-4 h-4 text-emerald-700" />
+                  Change / Upload Product Picture
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {editingImageItem.name} · {editingImageItem.strength} ({editingImageItem.sku})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingImageItem(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg cursor-pointer transition-colors"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex items-center justify-center bg-slate-50 border border-slate-200 rounded-xl h-44 p-3 overflow-hidden">
+                {draftImageUrl ? (
+                  <img
+                    src={draftImageUrl}
+                    alt={`${editingImageItem.name} preview`}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                ) : (
+                  <div className="text-center text-slate-400 space-y-1.5">
+                    <Package className="w-9 h-9 mx-auto text-slate-300" />
+                    <p className="text-xs">No picture selected yet</p>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={processingImage}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Upload className="w-4 h-4" />
+                  {processingImage ? 'Processing Image...' : 'Upload Image from Device'}
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Or Paste Image URL
+                </label>
+                <div className="relative">
+                  <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={draftImageUrl.startsWith('data:') ? '' : draftImageUrl}
+                    onChange={(e) => {
+                      setDraftImageUrl(e.target.value);
+                      setImageUploadError(null);
+                    }}
+                    placeholder="https://... or /assets/vitamins/..."
+                    className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  />
+                </div>
+                {draftImageUrl.startsWith('data:') && (
+                  <p className="text-[11px] text-emerald-700 mt-1">
+                    Uploaded image ready to save.
+                  </p>
+                )}
+              </div>
+
+              {imageUploadError && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {imageUploadError}
+                </p>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              {imageOverrides[editingImageItem.sku.trim().toUpperCase()] ? (
+                <button
+                  type="button"
+                  onClick={handleResetPicture}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset Default
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingImageItem(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={processingImage || !draftImageUrl.trim()}
+                  onClick={handleSavePicture}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Save Picture
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -434,25 +682,39 @@ export function ProductReferenceView({
                 className="max-h-[340px] max-w-full object-contain drop-shadow-md"
               />
             </div>
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <span className="text-xs text-slate-500 block">Suggested Retail Price</span>
                 <span className="font-mono font-bold text-base text-emerald-800 tabular-nums">
                   {formatCurrency(previewItem.sellingPrice)} / pc
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const chosen = previewItem;
-                  setPreviewItem(null);
-                  onAddFromReference(chosen);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <PackagePlus className="w-3.5 h-3.5" />
-                Add to Inventory
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = previewItem;
+                    setPreviewItem(null);
+                    openImageEditor(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  Change / Upload Pic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chosen = previewItem;
+                    setPreviewItem(null);
+                    onAddFromReference(withEffectiveImage(chosen));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors cursor-pointer"
+                >
+                  <PackagePlus className="w-3.5 h-3.5" />
+                  Add to Stock
+                </button>
+              </div>
             </div>
           </div>
         </div>

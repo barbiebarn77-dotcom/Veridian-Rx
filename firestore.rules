@@ -82,8 +82,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'name', 'genericName', 'sku', 'category', 'productClassification',
-          'dosageForm', 'strength', 'batchNumber', 'manufacturer', 'storageLocation', 'quantity',
-          'boxCount', 'banigPerBox', 'pcsPerBanig', 'minStockLevel',
+          'dosageForm', 'strength', 'batchNumber', 'manufacturer', 'storageLocation', 'imageUrl',
+          'quantity', 'boxCount', 'banigPerBox', 'pcsPerBanig', 'minStockLevel',
           'costPrice', 'sellingPrice', 'expirationDate', 'requiresPrescription',
           'pharmacyBranch', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
@@ -107,6 +107,7 @@ service cloud.firestore {
         data.batchNumber is string && data.batchNumber.size() >= 1 && data.batchNumber.size() <= 50 &&
         data.manufacturer is string && data.manufacturer.size() >= 1 && data.manufacturer.size() <= 100 &&
         data.storageLocation is string && data.storageLocation.size() >= 1 && data.storageLocation.size() <= 40 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500000)) &&
         data.quantity is int && data.quantity >= 0 && data.quantity <= 1000000 &&
         (!('boxCount' in data) || (data.boxCount is int && data.boxCount >= 0 && data.boxCount <= 100000)) &&
         (!('banigPerBox' in data) || (data.banigPerBox is int && data.banigPerBox >= 1 && data.banigPerBox <= 1000)) &&
@@ -262,7 +263,7 @@ service cloud.firestore {
         (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'genericName', 'sku', 'category', 'productClassification', 'dosageForm', 'strength',
-            'batchNumber', 'manufacturer', 'storageLocation', 'quantity',
+            'batchNumber', 'manufacturer', 'storageLocation', 'imageUrl', 'quantity',
             'boxCount', 'banigPerBox', 'pcsPerBanig', 'minStockLevel',
             'costPrice', 'sellingPrice', 'expirationDate', 'requiresPrescription', 'updatedAt'
           ])) ||
