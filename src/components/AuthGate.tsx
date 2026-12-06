@@ -44,6 +44,10 @@ function formatAuthError(err: unknown): string {
       return 'Please enter a valid email address.';
     case 'auth/popup-closed-by-user':
       return 'Google sign-in popup was closed before completing.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `This domain (${host}) is not authorized for Google Sign-In yet. Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+    }
     default:
       return err instanceof Error ? err.message : 'Unable to complete authentication.';
   }

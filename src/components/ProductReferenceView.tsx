@@ -14,6 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { DrugReferenceEntry, PH_DRUG_FORMULARY } from '../lib/drugFormulary';
+import {
+  DEPARTMENT_BY_ID,
+  PHARMACY_DEPARTMENTS,
+  PharmacyDepartmentId,
+  resolveProductTaxonomy,
+} from '../lib/pharmacyCatalogTaxonomy';
 import { formatCurrency } from '../lib/pharmacyUtils';
 import {
   compressImageFileToDataUrl,
@@ -28,15 +34,13 @@ interface ProductReferenceViewProps {
   onAddFromReference: (item: DrugReferenceEntry) => void;
 }
 
-type ReferenceGroupFilter = 'all' | 'milk' | 'vitamins' | 'otc' | 'rx';
-
 export function ProductReferenceView({
   medicines,
   onAddFromReference,
 }: ProductReferenceViewProps) {
   const [searchTerm, setSearchTerm] = useState('');
-  const [groupFilter, setGroupFilter] = useState<ReferenceGroupFilter>('all');
-  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [departmentFilter, setDepartmentFilter] = useState<PharmacyDepartmentId>('all');
+  const [subcategoryFilter, setSubcategoryFilter] = useState('All');
   const [onlyWithImages, setOnlyWithImages] = useState(false);
 
   const [imageOverrides, setImageOverrides] = useState<Record<string, string>>(() =>
@@ -61,40 +65,41 @@ export function ProductReferenceView({
     return effective === entry.imageUrl ? entry : { ...entry, imageUrl: effective };
   };
 
-  const stats = useMemo(() => {
-    let milkCount = 0;
-    let rxCount = 0;
-    let otcCount = 0;
-    let vitaminCount = 0;
+  const formularyWithTaxonomy = useMemo(
+    () =>
+      PH_DRUG_FORMULARY.map((entry) => ({
+        entry,
+        taxonomy: resolveProductTaxonomy(entry),
+      })),
+    []
+  );
 
-    for (const entry of PH_DRUG_FORMULARY) {
-      if (entry.category === 'Milk & Nutrition') {
-        milkCount += 1;
-      } else if (
-        entry.productClassification === 'Vitamins & Supplements' ||
-        entry.category === 'Supplements'
-      ) {
-        vitaminCount += 1;
-      } else if (entry.requiresPrescription) {
-        rxCount += 1;
-      } else {
-        otcCount += 1;
-      }
+  const departmentStats = useMemo(() => {
+    const deptCounts = new Map<Exclude<PharmacyDepartmentId, 'all'>, number>();
+    const subCounts = new Map<string, number>();
+
+    for (const dept of PHARMACY_DEPARTMENTS) {
+      deptCounts.set(dept.id, 0);
+    }
+
+    for (const { taxonomy } of formularyWithTaxonomy) {
+      deptCounts.set(
+        taxonomy.departmentId,
+        (deptCounts.get(taxonomy.departmentId) ?? 0) + 1
+      );
+      const subKey = `${taxonomy.departmentId}::${taxonomy.subcategory}`;
+      subCounts.set(subKey, (subCounts.get(subKey) ?? 0) + 1);
     }
 
     return {
       total: PH_DRUG_FORMULARY.length,
-      milkCount,
-      rxCount,
-      otcCount,
-      vitaminCount,
+      deptCounts,
+      subCounts,
     };
-  }, []);
+  }, [formularyWithTaxonomy]);
 
-  const categories = useMemo(() => {
-    const set = new Set(PH_DRUG_FORMULARY.map((item) => item.category));
-    return ['All', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
-  }, []);
+  const activeDepartment =
+    departmentFilter === 'all' ? null : DEPARTMENT_BY_ID.get(departmentFilter) ?? null;
 
   const stockLookup = useMemo(() => {
     const bySku = new Map<string, number>();
@@ -114,53 +119,53 @@ export function ProductReferenceView({
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
 
-    return PH_DRUG_FORMULARY.filter((entry) => {
-      const isMilk = entry.category === 'Milk & Nutrition';
-      const isVitamin =
-        !isMilk &&
-        (entry.productClassification === 'Vitamins & Supplements' ||
-          entry.category === 'Supplements');
+    return formularyWithTaxonomy
+      .filter(({ entry, taxonomy }) => {
+        if (departmentFilter !== 'all' && taxonomy.departmentId !== departmentFilter) {
+          return false;
+        }
 
-      if (groupFilter === 'milk' && !isMilk) return false;
-      if (groupFilter === 'rx' && (isMilk || !entry.requiresPrescription)) return false;
-      if (groupFilter === 'otc' && (isMilk || isVitamin || entry.requiresPrescription)) {
-        return false;
-      }
-      if (groupFilter === 'vitamins' && !isVitamin) {
-        return false;
-      }
+        if (subcategoryFilter !== 'All' && taxonomy.subcategory !== subcategoryFilter) {
+          return false;
+        }
 
-      if (categoryFilter !== 'All' && entry.category !== categoryFilter) {
-        return false;
-      }
+        const effectiveImg =
+          imageOverrides[entry.sku.trim().toUpperCase()] || entry.imageUrl;
+        if (onlyWithImages && !effectiveImg) {
+          return false;
+        }
 
-      const effectiveImg =
-        imageOverrides[entry.sku.trim().toUpperCase()] || entry.imageUrl;
-      if (onlyWithImages && !effectiveImg) {
-        return false;
-      }
+        if (!q) return true;
 
-      if (!q) return true;
+        const haystack = [
+          entry.name,
+          entry.genericName,
+          entry.sku,
+          entry.strength,
+          entry.dosageForm,
+          entry.category,
+          taxonomy.departmentLabel,
+          taxonomy.subcategory,
+          entry.productClassification,
+          entry.manufacturer,
+          entry.brandLine ?? '',
+          entry.indication ?? '',
+          entry.summary,
+        ]
+          .join(' ')
+          .toLowerCase();
 
-      const haystack = [
-        entry.name,
-        entry.genericName,
-        entry.sku,
-        entry.strength,
-        entry.dosageForm,
-        entry.category,
-        entry.productClassification,
-        entry.manufacturer,
-        entry.brandLine ?? '',
-        entry.indication ?? '',
-        entry.summary,
-      ]
-        .join(' ')
-        .toLowerCase();
-
-      return haystack.includes(q);
-    }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [searchTerm, groupFilter, categoryFilter, onlyWithImages, imageOverrides]);
+        return haystack.includes(q);
+      })
+      .sort((a, b) => a.entry.name.localeCompare(b.entry.name));
+  }, [
+    formularyWithTaxonomy,
+    searchTerm,
+    departmentFilter,
+    subcategoryFilter,
+    onlyWithImages,
+    imageOverrides,
+  ]);
 
   const getStockQty = (entry: DrugReferenceEntry): number | null => {
     const skuQty = stockLookup.bySku.get(entry.sku.trim().toLowerCase());
@@ -227,6 +232,11 @@ export function ProductReferenceView({
     setImageUploadError(null);
   };
 
+  const handleSelectDepartment = (deptId: PharmacyDepartmentId) => {
+    setDepartmentFilter(deptId);
+    setSubcategoryFilter('All');
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -236,84 +246,121 @@ export function ProductReferenceView({
             Product Reference Catalog
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Built-in Philippine pharmacy reference ({stats.total} Rx drugs, OTC medications, vitamins &amp; milk formulas). Upload or change product photos anytime before adding to stock.
+            Complete {PHARMACY_DEPARTMENTS.length}-department Philippine pharmacy reference ({departmentStats.total} Rx, OTC, vitamins, milk, medical supplies, devices &amp; care items). Upload or change photos anytime before adding to stock.
           </p>
         </div>
       </div>
 
-      {/* Category Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-        <button
-          type="button"
-          onClick={() => setGroupFilter('all')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'all'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">All Reference Items</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.total}</p>
-          <p className="text-[11px] text-emerald-700 font-medium mt-1">
-            Complete built-in catalog
+      {/* 15 Pharmacy Departments Filter Grid */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Browse by Pharmacy Department ({PHARMACY_DEPARTMENTS.length} Categories)
           </p>
-        </button>
+          <button
+            type="button"
+            onClick={() => handleSelectDepartment('all')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+              departmentFilter === 'all'
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <span>All Departments</span>
+            <span className="font-mono tabular-nums opacity-90">({departmentStats.total})</span>
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setGroupFilter('milk')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'milk'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Milk &amp; Nutrition</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.milkCount}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Infant, kids &amp; adult milk</p>
-        </button>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          {PHARMACY_DEPARTMENTS.map((dept) => {
+            const count = departmentStats.deptCounts.get(dept.id) ?? 0;
+            const isSelected = departmentFilter === dept.id;
+            return (
+              <button
+                key={dept.id}
+                type="button"
+                onClick={() =>
+                  handleSelectDepartment(isSelected ? 'all' : dept.id)
+                }
+                className={`text-left px-3.5 py-3 rounded-xl border transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-500/20'
+                    : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    <span className="text-slate-400 font-mono mr-1">{dept.number}.</span>
+                    {dept.shortLabel}
+                  </p>
+                  <span
+                    className={`text-xs font-mono font-bold tabular-nums shrink-0 ${
+                      isSelected ? 'text-emerald-800' : 'text-slate-700'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 truncate">
+                  {dept.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setGroupFilter('vitamins')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'vitamins'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Vitamins &amp; Supplements</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.vitaminCount}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Immunity, kids &amp; multivitamins</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setGroupFilter('otc')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'otc'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Over-the-Counter (OTC)</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.otcCount}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Pain, cough, allergy &amp; care</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setGroupFilter('rx')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'rx'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Rx Prescription Drugs</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.rxCount}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Antibiotics, maintenance &amp; Rx</p>
-        </button>
+        {/* Subcategory Pills when a Department is Selected */}
+        {activeDepartment && (
+          <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-emerald-950">
+                {activeDepartment.number}. {activeDepartment.label} — Subcategories
+              </p>
+              {subcategoryFilter !== 'All' && (
+                <button
+                  type="button"
+                  onClick={() => setSubcategoryFilter('All')}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  Show All Subcategories
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSubcategoryFilter('All')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                  subcategoryFilter === 'All'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                }`}
+              >
+                All ({departmentStats.deptCounts.get(activeDepartment.id) ?? 0})
+              </button>
+              {activeDepartment.subcategories.map((sub) => {
+                const subCount =
+                  departmentStats.subCounts.get(`${activeDepartment.id}::${sub}`) ?? 0;
+                const active = subcategoryFilter === sub;
+                return (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => setSubcategoryFilter(active ? 'All' : sub)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    {sub}{' '}
+                    <span className="font-mono text-[11px] opacity-80">({subCount})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Filter Toolbar */}
@@ -325,19 +372,22 @@ export function ProductReferenceView({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search brand, generic name, SKU, strength, indication, or maker..."
+              placeholder="Search brand, generic name, SKU, subcategory, indication, or maker..."
               className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
             />
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              value={departmentFilter}
+              onChange={(e) =>
+                handleSelectDepartment(e.target.value as PharmacyDepartmentId)
+              }
               className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
             >
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat === 'All' ? 'All Categories' : cat}
+              <option value="all">All 15 Departments</option>
+              {PHARMACY_DEPARTMENTS.map((dept) => (
+                <option key={dept.id} value={dept.id}>
+                  {dept.number}. {dept.label}
                 </option>
               ))}
             </select>
@@ -356,15 +406,18 @@ export function ProductReferenceView({
         <div className="flex items-center justify-between text-xs text-slate-500">
           <span className="tabular-nums">
             Showing <strong className="text-slate-900">{filteredItems.length}</strong> of{' '}
-            {stats.total} reference items
+            {departmentStats.total} reference items
           </span>
-          {(searchTerm || groupFilter !== 'all' || categoryFilter !== 'All' || onlyWithImages) && (
+          {(searchTerm ||
+            departmentFilter !== 'all' ||
+            subcategoryFilter !== 'All' ||
+            onlyWithImages) && (
             <button
               type="button"
               onClick={() => {
                 setSearchTerm('');
-                setGroupFilter('all');
-                setCategoryFilter('All');
+                setDepartmentFilter('all');
+                setSubcategoryFilter('All');
                 setOnlyWithImages(false);
               }}
               className="text-emerald-700 font-semibold hover:underline cursor-pointer"
@@ -383,12 +436,12 @@ export function ProductReferenceView({
             No matching reference products found
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Try clearing your search or switching category filters.
+            Try clearing your search or switching department filters.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {filteredItems.map((item) => {
+          {filteredItems.map(({ entry: item, taxonomy }) => {
             const stockQty = getStockQty(item);
             const hasPackagingBreakdown = item.banigPerBox > 1 || item.pcsPerBanig > 1;
             const pcsPerBox = item.banigPerBox * item.pcsPerBanig;
@@ -450,23 +503,9 @@ export function ProductReferenceView({
                         {item.name}
                       </h2>
                       <span
-                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
-                          item.requiresPrescription
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : item.category === 'Milk & Nutrition'
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                            : item.productClassification === 'Vitamins & Supplements'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-sky-50 text-sky-700 border border-sky-200'
-                        }`}
+                        className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${taxonomy.badgeClass}`}
                       >
-                        {item.requiresPrescription
-                          ? 'Rx'
-                          : item.category === 'Milk & Nutrition'
-                          ? 'Milk'
-                          : item.productClassification === 'Vitamins & Supplements'
-                          ? 'Vitamin'
-                          : 'OTC'}
+                        {taxonomy.badgeLabel}
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 mt-0.5">
@@ -474,7 +513,7 @@ export function ProductReferenceView({
                       {item.dosageForm}
                     </p>
                     <p className="text-[11px] font-medium text-emerald-800 mt-1 truncate">
-                      {item.brandLine || item.manufacturer}
+                      {item.brandLine || item.manufacturer} · {taxonomy.subcategory}
                     </p>
                   </div>
                 </div>

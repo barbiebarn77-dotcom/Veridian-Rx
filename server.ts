@@ -1,8 +1,10 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express from 'express';
+import type { Request, Response } from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { DrugReferenceEntry, searchDrugFormulary } from './src/lib/drugFormulary.ts';
+import { searchDrugFormulary, type DrugReferenceEntry } from './src/lib/drugFormulary.ts';
 import type { DosageForm } from './src/types/pharmacy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -92,6 +94,10 @@ async function startServer() {
 
   app.use(express.json({ limit: '2mb' }));
 
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ status: 'ok' });
+  });
+
   app.post('/api/search-drugs', async (req: Request, res: Response) => {
     try {
       const rawQuery = req.body?.query;
@@ -114,7 +120,17 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distDir = fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'))
+    ? path.resolve(__dirname, 'dist')
+    : path.resolve(process.cwd(), 'dist');
+  const hasBuiltClient = fs.existsSync(path.join(distDir, 'index.html'));
+  const isDevMode =
+    process.env.npm_lifecycle_event === 'dev' ||
+    (process.env.npm_lifecycle_event !== 'start' &&
+      (process.env.NODE_ENV === 'development' ||
+        (!hasBuiltClient && process.env.NODE_ENV !== 'production')));
+
+  if (isDevMode) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -122,9 +138,12 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use((req: Request, res: Response, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

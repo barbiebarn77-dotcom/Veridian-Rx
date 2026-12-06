@@ -1,5 +1,10 @@
 import { MedicineFormValues, PaymentMethod, SaleItem } from '../types/pharmacy';
 import { DrugReferenceEntry, PH_DRUG_FORMULARY } from './drugFormulary';
+import {
+  PHARMACY_DEPARTMENTS,
+  PharmacyDepartmentId,
+  resolveProductTaxonomy,
+} from './pharmacyCatalogTaxonomy';
 import { addDaysToDateString, sanitizeId } from './pharmacyUtils';
 
 export interface SeedMedicineSpec extends MedicineFormValues {
@@ -299,12 +304,14 @@ function entryToSeedSpec(
   const skuClean = entry.sku.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase();
   const batchNumber = `B26-${skuClean}-${String((idx % 9) + 1).padStart(2, '0')}`;
 
+  const tax = resolveProductTaxonomy(entry);
+
   return {
     id: sanitizeId(`cat_${entry.sku.toLowerCase()}`),
     name: entry.name,
     genericName: entry.genericName,
     sku: entry.sku.toUpperCase(),
-    category: entry.category,
+    category: tax.departmentLabel,
     productClassification: entry.productClassification,
     dosageForm: entry.dosageForm,
     strength: entry.strength,
@@ -331,69 +338,85 @@ export function getStarter150Catalog(today: Date = new Date()): SeedMedicineSpec
       return imgDiff !== 0 ? imgDiff : a.name.localeCompare(b.name);
     });
 
-  const milkEntries = prioritizeImages(
-    PH_DRUG_FORMULARY.filter((e) => e.category === 'Milk & Nutrition')
-  );
-  const vitaminEntries = prioritizeImages(
-    PH_DRUG_FORMULARY.filter(
-      (e) =>
-        e.category !== 'Milk & Nutrition' &&
-        (e.productClassification === 'Vitamins & Supplements' ||
-          e.category === 'Supplements')
-    )
-  );
-  const otcEntries = prioritizeImages(
-    PH_DRUG_FORMULARY.filter(
-      (e) =>
-        e.category !== 'Milk & Nutrition' &&
-        e.productClassification !== 'Vitamins & Supplements' &&
-        e.category !== 'Supplements' &&
-        !e.requiresPrescription
-    )
-  );
-  const rxEntries = prioritizeImages(
-    PH_DRUG_FORMULARY.filter(
-      (e) =>
-        e.category !== 'Milk & Nutrition' &&
-        e.productClassification !== 'Vitamins & Supplements' &&
-        e.category !== 'Supplements' &&
-        e.requiresPrescription
-    )
-  );
+  const deptBuckets = new Map<
+    Exclude<PharmacyDepartmentId, 'all'>,
+    DrugReferenceEntry[]
+  >();
+  for (const dept of PHARMACY_DEPARTMENTS) {
+    deptBuckets.set(dept.id, []);
+  }
+  for (const entry of PH_DRUG_FORMULARY) {
+    const tax = resolveProductTaxonomy(entry);
+    deptBuckets.get(tax.departmentId)?.push(entry);
+  }
+
+  const spreadSubcategories = (list: DrugReferenceEntry[]) => {
+    const sorted = prioritizeImages(list);
+    const bySub = new Map<string, DrugReferenceEntry[]>();
+    for (const item of sorted) {
+      const sub = resolveProductTaxonomy(item).subcategory;
+      const arr = bySub.get(sub) ?? [];
+      arr.push(item);
+      bySub.set(sub, arr);
+    }
+    const result: DrugReferenceEntry[] = [];
+    let added = true;
+    while (added) {
+      added = false;
+      for (const [, arr] of bySub) {
+        const next = arr.shift();
+        if (next) {
+          result.push(next);
+          added = true;
+        }
+      }
+    }
+    return result;
+  };
+
+  const QUOTAS: Record<Exclude<PharmacyDepartmentId, 'all'>, number> = {
+    rx: 18,
+    otc: 18,
+    vitamins: 18,
+    medical_supplies: 9,
+    medical_devices: 8,
+    first_aid: 8,
+    personal_care: 8,
+    skin_care: 8,
+    baby_mother: 12,
+    oral_dental: 7,
+    family_planning: 6,
+    nutrition_drinks: 12,
+    herbal_traditional: 7,
+    eye_ear: 6,
+    health_diagnostics: 5,
+  };
 
   const selected: DrugReferenceEntry[] = [];
   const usedSkus = new Set<string>();
 
-  const take = (pool: DrugReferenceEntry[], count: number) => {
+  for (const dept of PHARMACY_DEPARTMENTS) {
+    const pool = spreadSubcategories(deptBuckets.get(dept.id) ?? []);
+    const target = QUOTAS[dept.id];
+    let count = 0;
     for (const item of pool) {
+      if (count >= target || selected.length >= 150) break;
+      const key = item.sku.trim().toUpperCase();
+      if (usedSkus.has(key)) continue;
+      selected.push(item);
+      usedSkus.add(key);
+      count += 1;
+    }
+  }
+
+  if (selected.length < 150) {
+    for (const item of prioritizeImages(PH_DRUG_FORMULARY)) {
       if (selected.length >= 150) break;
       const key = item.sku.trim().toUpperCase();
       if (usedSkus.has(key)) continue;
       selected.push(item);
       usedSkus.add(key);
-      if (pool === milkEntries && selected.filter((s) => s.category === 'Milk & Nutrition').length >= count) break;
     }
-  };
-
-  const pushExact = (pool: DrugReferenceEntry[], target: number) => {
-    let added = 0;
-    for (const item of pool) {
-      if (added >= target) break;
-      const key = item.sku.trim().toUpperCase();
-      if (usedSkus.has(key)) continue;
-      selected.push(item);
-      usedSkus.add(key);
-      added += 1;
-    }
-  };
-
-  pushExact(milkEntries, 30);
-  pushExact(vitaminEntries, 45);
-  pushExact(otcEntries, 50);
-  pushExact(rxEntries, 25);
-
-  if (selected.length < 150) {
-    take(PH_DRUG_FORMULARY, 150 - selected.length);
   }
 
   return selected.slice(0, 150).map((entry, idx) => entryToSeedSpec(entry, idx, today));

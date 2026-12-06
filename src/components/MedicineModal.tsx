@@ -6,6 +6,10 @@ import {
   searchDrugFormulary,
 } from '../lib/drugFormulary';
 import {
+  ALL_PHARMACY_CATEGORIES,
+  resolveProductTaxonomy,
+} from '../lib/pharmacyCatalogTaxonomy';
+import {
   addDaysToDateString,
   formatCurrency,
   getExpiryStatus,
@@ -66,19 +70,7 @@ const DOSAGE_FORMS: DosageForm[] = [
   'Other',
 ];
 
-const CATEGORIES = [
-  'Antibiotics',
-  'Analgesics',
-  'Cardiovascular',
-  'Endocrine',
-  'Respiratory',
-  'Gastrointestinal',
-  'Allergy',
-  'Dermatology',
-  'Supplements',
-  'Milk & Nutrition',
-  'Other',
-];
+const CATEGORIES = ALL_PHARMACY_CATEGORIES;
 
 export function MedicineModal({
   open,
@@ -190,7 +182,7 @@ export function MedicineModal({
       name: '',
       genericName: '',
       sku: '',
-      category: 'Antibiotics',
+      category: 'Prescription Medicines (Rx)',
       productClassification: 'Branded (Rx)',
       dosageForm: 'Tablet',
       strength: '',
@@ -354,7 +346,9 @@ export function MedicineModal({
         genericName: item.genericName,
         sku: nextSku,
         batchNumber: nextBatch,
-        category: item.category,
+        category: CATEGORIES.includes(item.category)
+          ? item.category
+          : resolveProductTaxonomy(item).departmentLabel,
         productClassification: item.productClassification,
         dosageForm: item.dosageForm,
         strength: item.strength,
@@ -541,10 +535,12 @@ export function MedicineModal({
                 <span className="text-[11px] font-medium text-slate-500 mr-1">Quick browse:</span>
                 {[
                   { label: `All Items (${PH_DRUG_FORMULARY.length})`, query: 'all' },
+                  { label: 'Rx Medicines', query: 'rx' },
+                  { label: 'OTC Medicines', query: 'otc' },
+                  { label: 'Vitamins', query: 'vitamins' },
                   { label: 'Milk & Nutrition', query: 'milk' },
-                  { label: 'All Vitamins', query: 'vitamins' },
-                  { label: 'OTC Items', query: 'otc' },
-                  { label: 'Rx Drugs', query: 'rx' },
+                  { label: 'Supplies & Devices', query: 'supplies' },
+                  { label: 'Herbal', query: 'herbal' },
                 ].map((filter) => {
                   const isActive = drugSearchQuery.trim().toLowerCase() === filter.query;
                   return (

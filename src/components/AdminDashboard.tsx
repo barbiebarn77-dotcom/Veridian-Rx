@@ -23,6 +23,12 @@ import {
   X,
 } from 'lucide-react';
 import { DrugReferenceEntry } from '../lib/drugFormulary';
+import {
+  DEPARTMENT_BY_ID,
+  PHARMACY_DEPARTMENTS,
+  PharmacyDepartmentId,
+  resolveProductTaxonomy,
+} from '../lib/pharmacyCatalogTaxonomy';
 import { compressImageFileToDataUrl } from '../lib/referenceImageStore';
 import { getStarter150Catalog } from '../lib/seedData';
 import {
@@ -87,8 +93,6 @@ type InventoryFilter =
   | 'low_stock'
   | 'healthy';
 
-type InventoryGroupFilter = 'all' | 'milk' | 'vitamins' | 'otc' | 'rx';
-
 export function AdminDashboard({
   section,
   medicines,
@@ -101,9 +105,9 @@ export function AdminDashboard({
   openAddModalSignal,
 }: AdminDashboardProps) {
   const [searchTerm, setSearchTerm] = useState('');
-  const [groupFilter, setGroupFilter] = useState<InventoryGroupFilter>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<PharmacyDepartmentId>('all');
+  const [subcategoryFilter, setSubcategoryFilter] = useState('All');
   const [statusFilter, setStatusFilter] = useState<InventoryFilter>('all');
-  const [categoryFilter, setCategoryFilter] = useState('All');
   const [classificationFilter, setClassificationFilter] = useState('All');
   const [manufacturerFilter, setManufacturerFilter] = useState('All');
   const [onlyWithImages, setOnlyWithImages] = useState(false);
@@ -158,9 +162,9 @@ export function AdminDashboard({
       const med = medicines.find((m) => m.id === focusedMedicineId);
       if (med) {
         setSearchTerm(med.sku);
-        setGroupFilter('all');
+        setDepartmentFilter('all');
+        setSubcategoryFilter('All');
         setStatusFilter('all');
-        setCategoryFilter('All');
         setClassificationFilter('All');
         setManufacturerFilter('All');
         setOnlyWithImages(false);
@@ -168,11 +172,6 @@ export function AdminDashboard({
       onClearFocusedMedicine();
     }
   }, [focusedMedicineId, medicines, onClearFocusedMedicine]);
-
-  const categories = useMemo(() => {
-    const set = new Set(medicines.map((m) => m.category));
-    return ['All', ...Array.from(set).sort()];
-  }, [medicines]);
 
   const manufacturers = useMemo(() => {
     const set = new Set(medicines.map((m) => m.manufacturer.trim()).filter(Boolean));
@@ -190,18 +189,29 @@ export function AdminDashboard({
     ).length;
   }, [medicines, starter150Catalog]);
 
+  const medicinesWithTaxonomy = useMemo(
+    () =>
+      medicines.map((med) => ({
+        med,
+        taxonomy: resolveProductTaxonomy(med),
+      })),
+    [medicines]
+  );
+
   const inventoryStats = useMemo(() => {
     let totalUnits = 0;
     let expiredCount = 0;
     let expiringSoonCount = 0;
     let lowStockCount = 0;
     let inventoryCostValue = 0;
-    let milkCount = 0;
-    let vitaminCount = 0;
-    let otcCount = 0;
-    let rxCount = 0;
+    const deptCounts = new Map<Exclude<PharmacyDepartmentId, 'all'>, number>();
+    const subCounts = new Map<string, number>();
 
-    for (const m of medicines) {
+    for (const dept of PHARMACY_DEPARTMENTS) {
+      deptCounts.set(dept.id, 0);
+    }
+
+    for (const { med: m, taxonomy } of medicinesWithTaxonomy) {
       totalUnits += m.quantity;
       inventoryCostValue += m.quantity * m.costPrice;
       const exp = getExpiryStatus(m.expirationDate);
@@ -209,16 +219,12 @@ export function AdminDashboard({
       else if (exp.daysLeft >= 0 && exp.daysLeft <= 30 && m.quantity > 0) expiringSoonCount += 1;
       if (m.quantity <= m.minStockLevel) lowStockCount += 1;
 
-      const cls = getProductClassification(m);
-      if (m.category === 'Milk & Nutrition') {
-        milkCount += 1;
-      } else if (cls === 'Vitamins & Supplements' || m.category === 'Supplements') {
-        vitaminCount += 1;
-      } else if (m.requiresPrescription) {
-        rxCount += 1;
-      } else {
-        otcCount += 1;
-      }
+      deptCounts.set(
+        taxonomy.departmentId,
+        (deptCounts.get(taxonomy.departmentId) ?? 0) + 1
+      );
+      const subKey = `${taxonomy.departmentId}::${taxonomy.subcategory}`;
+      subCounts.set(subKey, (subCounts.get(subKey) ?? 0) + 1);
     }
 
     return {
@@ -228,68 +234,67 @@ export function AdminDashboard({
       expiringSoonCount,
       lowStockCount,
       inventoryCostValue,
-      milkCount,
-      vitaminCount,
-      otcCount,
-      rxCount,
+      deptCounts,
+      subCounts,
     };
-  }, [medicines]);
+  }, [medicines.length, medicinesWithTaxonomy]);
+
+  const activeDepartment =
+    departmentFilter === 'all' ? null : DEPARTMENT_BY_ID.get(departmentFilter) ?? null;
 
   const filteredMedicines = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    const matched = medicines.filter((m) => {
-      const classification = getProductClassification(m);
-      const isMilk = m.category === 'Milk & Nutrition';
-      const isVitamin =
-        !isMilk &&
-        (classification === 'Vitamins & Supplements' || m.category === 'Supplements');
+    const matched = medicinesWithTaxonomy
+      .filter(({ med: m, taxonomy }) => {
+        const classification = getProductClassification(m);
 
-      if (groupFilter === 'milk' && !isMilk) return false;
-      if (groupFilter === 'vitamins' && !isVitamin) return false;
-      if (groupFilter === 'rx' && (isMilk || !m.requiresPrescription)) return false;
-      if (groupFilter === 'otc' && (isMilk || isVitamin || m.requiresPrescription)) {
-        return false;
-      }
+        if (departmentFilter !== 'all' && taxonomy.departmentId !== departmentFilter) {
+          return false;
+        }
+        if (subcategoryFilter !== 'All' && taxonomy.subcategory !== subcategoryFilter) {
+          return false;
+        }
+        if (classificationFilter !== 'All' && classification !== classificationFilter) return false;
+        if (manufacturerFilter !== 'All' && m.manufacturer !== manufacturerFilter) return false;
 
-      if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
-      if (classificationFilter !== 'All' && classification !== classificationFilter) return false;
-      if (manufacturerFilter !== 'All' && m.manufacturer !== manufacturerFilter) return false;
+        if (onlyWithImages && !resolveMedicineImageUrl(m)) return false;
 
-      if (onlyWithImages && !resolveMedicineImageUrl(m)) return false;
+        const exp = getExpiryStatus(m.expirationDate);
+        if (statusFilter === 'expired' && !(exp.daysLeft < 0 && m.quantity > 0)) return false;
+        if (
+          statusFilter === 'expiring_soon' &&
+          !(exp.daysLeft >= 0 && exp.daysLeft <= 30 && m.quantity > 0)
+        ) {
+          return false;
+        }
+        if (
+          statusFilter === 'expiring_12m' &&
+          !(exp.daysLeft <= 365)
+        ) {
+          return false;
+        }
+        if (statusFilter === 'low_stock' && m.quantity > m.minStockLevel) return false;
+        if (
+          statusFilter === 'healthy' &&
+          (exp.daysLeft <= 30 || m.quantity <= m.minStockLevel)
+        ) {
+          return false;
+        }
 
-      const exp = getExpiryStatus(m.expirationDate);
-      if (statusFilter === 'expired' && !(exp.daysLeft < 0 && m.quantity > 0)) return false;
-      if (
-        statusFilter === 'expiring_soon' &&
-        !(exp.daysLeft >= 0 && exp.daysLeft <= 30 && m.quantity > 0)
-      ) {
-        return false;
-      }
-      if (
-        statusFilter === 'expiring_12m' &&
-        !(exp.daysLeft <= 365)
-      ) {
-        return false;
-      }
-      if (statusFilter === 'low_stock' && m.quantity > m.minStockLevel) return false;
-      if (
-        statusFilter === 'healthy' &&
-        (exp.daysLeft <= 30 || m.quantity <= m.minStockLevel)
-      ) {
-        return false;
-      }
-
-      if (!q) return true;
-      return (
-        m.name.toLowerCase().includes(q) ||
-        m.genericName.toLowerCase().includes(q) ||
-        m.sku.toLowerCase().includes(q) ||
-        m.batchNumber.toLowerCase().includes(q) ||
-        m.manufacturer.toLowerCase().includes(q) ||
-        m.category.toLowerCase().includes(q) ||
-        classification.toLowerCase().includes(q)
-      );
-    });
+        if (!q) return true;
+        return (
+          m.name.toLowerCase().includes(q) ||
+          m.genericName.toLowerCase().includes(q) ||
+          m.sku.toLowerCase().includes(q) ||
+          m.batchNumber.toLowerCase().includes(q) ||
+          m.manufacturer.toLowerCase().includes(q) ||
+          m.category.toLowerCase().includes(q) ||
+          taxonomy.departmentLabel.toLowerCase().includes(q) ||
+          taxonomy.subcategory.toLowerCase().includes(q) ||
+          classification.toLowerCase().includes(q)
+        );
+      })
+      .map(({ med }) => med);
 
     if (
       statusFilter === 'expired' ||
@@ -305,11 +310,11 @@ export function AdminDashboard({
 
     return matched;
   }, [
-    medicines,
+    medicinesWithTaxonomy,
     searchTerm,
-    groupFilter,
+    departmentFilter,
+    subcategoryFilter,
     statusFilter,
-    categoryFilter,
     classificationFilter,
     manufacturerFilter,
     onlyWithImages,
@@ -398,7 +403,7 @@ export function AdminDashboard({
       const added = await seedStarterCatalog150(currentUser.uid, medicines);
       if (added > 0) {
         setCatalogNotice(
-          `Added ${added} products (Milk & Nutrition, Vitamins, OTC & Rx) to live inventory.`
+          `Added ${added} products across all 15 pharmacy categories to live inventory.`
         );
       } else {
         setCatalogNotice('All 150 starter products are already in your inventory.');
@@ -1141,7 +1146,7 @@ export function AdminDashboard({
               {seedingCatalog150
                 ? 'Adding 150 Products...'
                 : missing150Count === 150
-                ? 'Load 150 Products (Milk, Vitamins, OTC & Rx)'
+                ? 'Load 150 Products (15 Categories)'
                 : `Load +${missing150Count} Missing Catalog Products`}
             </button>
           )}
@@ -1184,90 +1189,123 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* Product-Reference-Style Classification Filter Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-        <button
-          type="button"
-          onClick={() => setGroupFilter('all')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'all'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">All Inventory Items</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {inventoryStats.totalSkus}
+      {/* 15 Pharmacy Departments Filter Grid (matches Product Reference) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Browse Inventory by Pharmacy Department ({PHARMACY_DEPARTMENTS.length} Categories)
           </p>
-          <p className="text-[11px] text-emerald-700 font-medium mt-1 tabular-nums">
-            {inventoryStats.totalUnits.toLocaleString()} pcs ·{' '}
-            {formatCurrency(inventoryStats.inventoryCostValue)}
-          </p>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDepartmentFilter('all');
+              setSubcategoryFilter('All');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+              departmentFilter === 'all'
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <span>All Inventory</span>
+            <span className="font-mono tabular-nums">({inventoryStats.totalSkus})</span>
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setGroupFilter('milk')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'milk'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Milk &amp; Nutrition</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {inventoryStats.milkCount}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-1">Infant, kids &amp; adult milk</p>
-        </button>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          {PHARMACY_DEPARTMENTS.map((dept) => {
+            const count = inventoryStats.deptCounts.get(dept.id) ?? 0;
+            const isSelected = departmentFilter === dept.id;
+            return (
+              <button
+                key={dept.id}
+                type="button"
+                onClick={() => {
+                  setDepartmentFilter(isSelected ? 'all' : dept.id);
+                  setSubcategoryFilter('All');
+                }}
+                className={`text-left px-3.5 py-3 rounded-xl border transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-500/20'
+                    : 'bg-white border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    <span className="text-slate-400 font-mono mr-1">{dept.number}.</span>
+                    {dept.shortLabel}
+                  </p>
+                  <span
+                    className={`text-xs font-mono font-bold tabular-nums shrink-0 ${
+                      isSelected
+                        ? 'text-emerald-800'
+                        : count > 0
+                        ? 'text-slate-800'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 truncate">
+                  {dept.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
 
-        <button
-          type="button"
-          onClick={() => setGroupFilter('vitamins')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'vitamins'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Vitamins &amp; Supplements</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {inventoryStats.vitaminCount}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-1">Immunity, kids &amp; daily</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setGroupFilter('otc')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'otc'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Over-the-Counter (OTC)</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {inventoryStats.otcCount}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-1">Pain, cough, allergy &amp; care</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setGroupFilter('rx')}
-          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'rx'
-              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
-              : 'bg-white border-slate-200 hover:border-slate-300'
-          }`}
-        >
-          <p className="text-xs font-medium text-slate-500">Rx Prescription Drugs</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
-            {inventoryStats.rxCount}
-          </p>
-          <p className="text-[11px] text-slate-500 mt-1">Antibiotics &amp; maintenance</p>
-        </button>
+        {activeDepartment && (
+          <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-emerald-950">
+                {activeDepartment.number}. {activeDepartment.label} — Subcategories
+              </p>
+              {subcategoryFilter !== 'All' && (
+                <button
+                  type="button"
+                  onClick={() => setSubcategoryFilter('All')}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  Show All Subcategories
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSubcategoryFilter('All')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                  subcategoryFilter === 'All'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                }`}
+              >
+                All ({inventoryStats.deptCounts.get(activeDepartment.id) ?? 0})
+              </button>
+              {activeDepartment.subcategories.map((sub) => {
+                const subCount =
+                  inventoryStats.subCounts.get(`${activeDepartment.id}::${sub}`) ?? 0;
+                const active = subcategoryFilter === sub;
+                return (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => setSubcategoryFilter(active ? 'All' : sub)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                    }`}
+                  >
+                    {sub}{' '}
+                    <span className="font-mono text-[11px] opacity-80">({subCount})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Compact Stock & Expiry Health Strip */}
@@ -1401,13 +1439,17 @@ export function AdminDashboard({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
               <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                value={departmentFilter}
+                onChange={(e) => {
+                  setDepartmentFilter(e.target.value as PharmacyDepartmentId);
+                  setSubcategoryFilter('All');
+                }}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg"
               >
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat === 'All' ? 'All Categories' : cat}
+                <option value="all">All 15 Departments</option>
+                {PHARMACY_DEPARTMENTS.map((dept) => (
+                  <option key={dept.id} value={dept.id}>
+                    {dept.number}. {dept.label}
                   </option>
                 ))}
               </select>
@@ -1472,9 +1514,9 @@ export function AdminDashboard({
               {inventoryStats.totalSkus} inventory items
             </span>
             {(searchTerm ||
-              groupFilter !== 'all' ||
+              departmentFilter !== 'all' ||
+              subcategoryFilter !== 'All' ||
               statusFilter !== 'all' ||
-              categoryFilter !== 'All' ||
               classificationFilter !== 'All' ||
               manufacturerFilter !== 'All' ||
               onlyWithImages) && (
@@ -1482,9 +1524,9 @@ export function AdminDashboard({
                 type="button"
                 onClick={() => {
                   setSearchTerm('');
-                  setGroupFilter('all');
+                  setDepartmentFilter('all');
+                  setSubcategoryFilter('All');
                   setStatusFilter('all');
-                  setCategoryFilter('All');
                   setClassificationFilter('All');
                   setManufacturerFilter('All');
                   setOnlyWithImages(false);
@@ -1504,7 +1546,7 @@ export function AdminDashboard({
               No products in inventory yet
             </p>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Load the 150-product catalog (Milk &amp; Nutrition, Vitamins, OTC &amp; Rx) or add your first medication batch manually.
+              Load the 150-product starter catalog covering all 15 pharmacy departments or add your first medication batch manually.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -1516,7 +1558,7 @@ export function AdminDashboard({
                 <Database className="w-4 h-4" />
                 {seedingCatalog150
                   ? 'Loading 150 Products...'
-                  : 'Load 150 Products (Milk, Vitamins, OTC & Rx)'}
+                  : 'Load 150 Products (15 Categories)'}
               </button>
               <button
                 type="button"
@@ -1562,11 +1604,7 @@ export function AdminDashboard({
               const restockDelta = packaging.hasPackaging ? packaging.pcsPerBox : 25;
               const confirmingDelete = confirmDeleteId === med.id;
               const productImg = resolveMedicineImageUrl(med);
-              const isMilk = med.category === 'Milk & Nutrition';
-              const isVitamin =
-                !isMilk &&
-                (classification === 'Vitamins & Supplements' ||
-                  med.category === 'Supplements');
+              const taxonomy = resolveProductTaxonomy(med);
 
               return (
                 <div
@@ -1635,23 +1673,9 @@ export function AdminDashboard({
                           {med.name}
                         </h3>
                         <span
-                          className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
-                            med.requiresPrescription
-                              ? 'bg-red-50 text-red-700 border border-red-200'
-                              : isMilk
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                              : isVitamin
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-sky-50 text-sky-700 border border-sky-200'
-                          }`}
+                          className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${taxonomy.badgeClass}`}
                         >
-                          {med.requiresPrescription
-                            ? 'Rx'
-                            : isMilk
-                            ? 'Milk'
-                            : isVitamin
-                            ? 'Vitamin'
-                            : 'OTC'}
+                          {taxonomy.badgeLabel}
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5">
@@ -1659,7 +1683,7 @@ export function AdminDashboard({
                         {med.dosageForm}
                       </p>
                       <p className="text-[11px] font-medium text-emerald-800 mt-1 truncate">
-                        {med.manufacturer} · {med.category}
+                        {med.manufacturer} · {taxonomy.subcategory}
                       </p>
                     </div>
                   </div>
