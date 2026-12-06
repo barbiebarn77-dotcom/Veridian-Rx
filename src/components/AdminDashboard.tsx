@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { DrugReferenceEntry } from '../lib/drugFormulary';
 import { compressImageFileToDataUrl } from '../lib/referenceImageStore';
+import { getStarter150Catalog } from '../lib/seedData';
 import {
   formatCurrency,
   getExpiryStatus,
@@ -40,6 +41,7 @@ import {
   deleteStaffInvite,
   inviteStaffMember,
   seedSampleData,
+  seedStarterCatalog150,
   updateMedicine,
   updateStaffMember,
   voidSale,
@@ -85,6 +87,8 @@ type InventoryFilter =
   | 'low_stock'
   | 'healthy';
 
+type InventoryGroupFilter = 'all' | 'milk' | 'vitamins' | 'otc' | 'rx';
+
 export function AdminDashboard({
   section,
   medicines,
@@ -97,10 +101,12 @@ export function AdminDashboard({
   openAddModalSignal,
 }: AdminDashboardProps) {
   const [searchTerm, setSearchTerm] = useState('');
+  const [groupFilter, setGroupFilter] = useState<InventoryGroupFilter>('all');
   const [statusFilter, setStatusFilter] = useState<InventoryFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [classificationFilter, setClassificationFilter] = useState('All');
   const [manufacturerFilter, setManufacturerFilter] = useState('All');
+  const [onlyWithImages, setOnlyWithImages] = useState(false);
   const [inventoryViewMode, setInventoryViewMode] = useState<
     'cards' | 'batches' | 'by_manufacturer'
   >('cards');
@@ -112,6 +118,8 @@ export function AdminDashboard({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [restockBusyId, setRestockBusyId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [seedingCatalog150, setSeedingCatalog150] = useState(false);
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<{
     src: string;
     title: string;
@@ -150,10 +158,12 @@ export function AdminDashboard({
       const med = medicines.find((m) => m.id === focusedMedicineId);
       if (med) {
         setSearchTerm(med.sku);
+        setGroupFilter('all');
         setStatusFilter('all');
         setCategoryFilter('All');
         setClassificationFilter('All');
         setManufacturerFilter('All');
+        setOnlyWithImages(false);
       }
       onClearFocusedMedicine();
     }
@@ -169,12 +179,27 @@ export function AdminDashboard({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [medicines]);
 
+  const starter150Catalog = useMemo(() => getStarter150Catalog(), []);
+
+  const missing150Count = useMemo(() => {
+    const existingSkus = new Set(medicines.map((m) => m.sku.trim().toUpperCase()));
+    const existingIds = new Set(medicines.map((m) => m.id));
+    return starter150Catalog.filter(
+      (item) =>
+        !existingSkus.has(item.sku.trim().toUpperCase()) && !existingIds.has(item.id)
+    ).length;
+  }, [medicines, starter150Catalog]);
+
   const inventoryStats = useMemo(() => {
     let totalUnits = 0;
     let expiredCount = 0;
     let expiringSoonCount = 0;
     let lowStockCount = 0;
     let inventoryCostValue = 0;
+    let milkCount = 0;
+    let vitaminCount = 0;
+    let otcCount = 0;
+    let rxCount = 0;
 
     for (const m of medicines) {
       totalUnits += m.quantity;
@@ -183,6 +208,17 @@ export function AdminDashboard({
       if (exp.daysLeft < 0 && m.quantity > 0) expiredCount += 1;
       else if (exp.daysLeft >= 0 && exp.daysLeft <= 30 && m.quantity > 0) expiringSoonCount += 1;
       if (m.quantity <= m.minStockLevel) lowStockCount += 1;
+
+      const cls = getProductClassification(m);
+      if (m.category === 'Milk & Nutrition') {
+        milkCount += 1;
+      } else if (cls === 'Vitamins & Supplements' || m.category === 'Supplements') {
+        vitaminCount += 1;
+      } else if (m.requiresPrescription) {
+        rxCount += 1;
+      } else {
+        otcCount += 1;
+      }
     }
 
     return {
@@ -192,16 +228,34 @@ export function AdminDashboard({
       expiringSoonCount,
       lowStockCount,
       inventoryCostValue,
+      milkCount,
+      vitaminCount,
+      otcCount,
+      rxCount,
     };
   }, [medicines]);
 
   const filteredMedicines = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const matched = medicines.filter((m) => {
-      if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
       const classification = getProductClassification(m);
+      const isMilk = m.category === 'Milk & Nutrition';
+      const isVitamin =
+        !isMilk &&
+        (classification === 'Vitamins & Supplements' || m.category === 'Supplements');
+
+      if (groupFilter === 'milk' && !isMilk) return false;
+      if (groupFilter === 'vitamins' && !isVitamin) return false;
+      if (groupFilter === 'rx' && (isMilk || !m.requiresPrescription)) return false;
+      if (groupFilter === 'otc' && (isMilk || isVitamin || m.requiresPrescription)) {
+        return false;
+      }
+
+      if (categoryFilter !== 'All' && m.category !== categoryFilter) return false;
       if (classificationFilter !== 'All' && classification !== classificationFilter) return false;
       if (manufacturerFilter !== 'All' && m.manufacturer !== manufacturerFilter) return false;
+
+      if (onlyWithImages && !resolveMedicineImageUrl(m)) return false;
 
       const exp = getExpiryStatus(m.expirationDate);
       if (statusFilter === 'expired' && !(exp.daysLeft < 0 && m.quantity > 0)) return false;
@@ -232,6 +286,7 @@ export function AdminDashboard({
         m.sku.toLowerCase().includes(q) ||
         m.batchNumber.toLowerCase().includes(q) ||
         m.manufacturer.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q) ||
         classification.toLowerCase().includes(q)
       );
     });
@@ -249,7 +304,16 @@ export function AdminDashboard({
     }
 
     return matched;
-  }, [medicines, searchTerm, statusFilter, categoryFilter, classificationFilter, manufacturerFilter]);
+  }, [
+    medicines,
+    searchTerm,
+    groupFilter,
+    statusFilter,
+    categoryFilter,
+    classificationFilter,
+    manufacturerFilter,
+    onlyWithImages,
+  ]);
 
   const manufacturerGroups = useMemo(() => {
     const map = new Map<
@@ -324,6 +388,23 @@ export function AdminDashboard({
       await seedSampleData(currentUser.uid, currentUser.displayName);
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleLoad150Catalog = async () => {
+    setSeedingCatalog150(true);
+    setCatalogNotice(null);
+    try {
+      const added = await seedStarterCatalog150(currentUser.uid, medicines);
+      if (added > 0) {
+        setCatalogNotice(
+          `Added ${added} products (Milk & Nutrition, Vitamins, OTC & Rx) to live inventory.`
+        );
+      } else {
+        setCatalogNotice('All 150 starter products are already in your inventory.');
+      }
+    } finally {
+      setSeedingCatalog150(false);
     }
   };
 
@@ -1049,21 +1130,37 @@ export function AdminDashboard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          {missing150Count > 0 && (
+            <button
+              type="button"
+              onClick={handleLoad150Catalog}
+              disabled={seedingCatalog150 || seeding}
+              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              <Database className="w-3.5 h-3.5" />
+              {seedingCatalog150
+                ? 'Adding 150 Products...'
+                : missing150Count === 150
+                ? 'Load 150 Products (Milk, Vitamins, OTC & Rx)'
+                : `Load +${missing150Count} Missing Catalog Products`}
+            </button>
+          )}
           {medicines.length === 0 && (
             <button
               type="button"
               onClick={handleSeed}
-              disabled={seeding}
+              disabled={seeding || seedingCatalog150}
               className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               <Database className="w-3.5 h-3.5" />
-              {seeding ? 'Loading Sample Data...' : 'Load Sample Pharmacy Data'}
+              {seeding ? 'Loading Sample Data...' : 'Load Sample (12) + Sales'}
             </button>
           )}
           <button
             type="button"
             onClick={() => {
               setEditingMed(null);
+              setSelectedReferenceItem(null);
               setModalOpen(true);
             }}
             className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1074,62 +1171,167 @@ export function AdminDashboard({
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Catalog SKUs</p>
-          <p className="text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5">
+      {catalogNotice && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-900">
+          <span className="font-medium">{catalogNotice}</span>
+          <button
+            type="button"
+            onClick={() => setCatalogNotice(null)}
+            className="text-emerald-700 hover:text-emerald-900 font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Product-Reference-Style Classification Filter Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => setGroupFilter('all')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            groupFilter === 'all'
+              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-500">All Inventory Items</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
             {inventoryStats.totalSkus}
           </p>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            {inventoryStats.totalUnits} total units on shelf
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Inventory Cost Value</p>
-          <p className="text-xl sm:text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5">
+          <p className="text-[11px] text-emerald-700 font-medium mt-1 tabular-nums">
+            {inventoryStats.totalUnits.toLocaleString()} pcs ·{' '}
             {formatCurrency(inventoryStats.inventoryCostValue)}
           </p>
-          <p className="text-xs text-slate-500 mt-1">
-            Live stock valuation at cost
-          </p>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Expiry Alerts (&le;30d)</p>
-          <p
-            className={`text-xl sm:text-2xl font-bold font-mono tabular-nums mt-1.5 ${
-              inventoryStats.expiredCount > 0
-                ? 'text-red-700'
-                : inventoryStats.expiringSoonCount > 0
-                ? 'text-amber-700'
-                : 'text-emerald-700'
-            }`}
-          >
-            {inventoryStats.expiredCount + inventoryStats.expiringSoonCount}
+        <button
+          type="button"
+          onClick={() => setGroupFilter('milk')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            groupFilter === 'milk'
+              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-500">Milk &amp; Nutrition</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
+            {inventoryStats.milkCount}
           </p>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            {inventoryStats.expiredCount} expired · {inventoryStats.expiringSoonCount} expiring soon
-          </p>
-        </div>
+          <p className="text-[11px] text-slate-500 mt-1">Infant, kids &amp; adult milk</p>
+        </button>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-          <p className="text-xs font-medium text-slate-500">Low / Out of Stock</p>
-          <p
-            className={`text-xl sm:text-2xl font-bold font-mono tabular-nums mt-1.5 ${
-              inventoryStats.lowStockCount > 0 ? 'text-amber-700' : 'text-emerald-700'
-            }`}
-          >
-            {inventoryStats.lowStockCount}
+        <button
+          type="button"
+          onClick={() => setGroupFilter('vitamins')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            groupFilter === 'vitamins'
+              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-500">Vitamins &amp; Supplements</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
+            {inventoryStats.vitaminCount}
           </p>
-          <p className="text-xs text-slate-500 mt-1">
-            Batches at or below min threshold
+          <p className="text-[11px] text-slate-500 mt-1">Immunity, kids &amp; daily</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setGroupFilter('otc')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            groupFilter === 'otc'
+              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-500">Over-the-Counter (OTC)</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
+            {inventoryStats.otcCount}
           </p>
-        </div>
+          <p className="text-[11px] text-slate-500 mt-1">Pain, cough, allergy &amp; care</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setGroupFilter('rx')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            groupFilter === 'rx'
+              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-500">Rx Prescription Drugs</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 font-mono tabular-nums">
+            {inventoryStats.rxCount}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-1">Antibiotics &amp; maintenance</p>
+        </button>
       </div>
 
-      {/* Inventory Table */}
+      {/* Compact Stock & Expiry Health Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-slate-500">Inventory Cost Value</p>
+            <p className="text-base font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+              {formatCurrency(inventoryStats.inventoryCostValue)}
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {inventoryStats.totalUnits.toLocaleString()} pcs total
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter(statusFilter === 'expiring_soon' ? 'all' : 'expiring_soon')
+          }
+          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-4 py-3 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+        >
+          <div>
+            <p className="text-xs font-medium text-slate-500">Expiry Alerts (&le;30d)</p>
+            <p
+              className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
+                inventoryStats.expiredCount > 0
+                  ? 'text-red-700'
+                  : inventoryStats.expiringSoonCount > 0
+                  ? 'text-amber-700'
+                  : 'text-emerald-700'
+              }`}
+            >
+              {inventoryStats.expiredCount + inventoryStats.expiringSoonCount}
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {inventoryStats.expiredCount} exp · {inventoryStats.expiringSoonCount} soon
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFilter(statusFilter === 'low_stock' ? 'all' : 'low_stock')
+          }
+          className="text-left bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-4 py-3 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+        >
+          <div>
+            <p className="text-xs font-medium text-slate-500">Low / Out of Stock</p>
+            <p
+              className={`text-base font-bold font-mono tabular-nums mt-0.5 ${
+                inventoryStats.lowStockCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+              }`}
+            >
+              {inventoryStats.lowStockCount}
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-500">At or below min level</span>
+        </button>
+      </div>
+
+      {/* Inventory Browser */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1139,12 +1341,22 @@ export function AdminDashboard({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search medicine, generic, SKU, batch, classification, or manufacturer..."
+                placeholder="Search milk, vitamins, OTC, Rx, generic, SKU, batch, or maker..."
                 className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
               />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={onlyWithImages}
+                  onChange={(e) => setOnlyWithImages(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-700 focus:ring-emerald-600"
+                />
+                With Photo Only
+              </label>
+
               <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
                 <button
                   type="button"
@@ -1253,45 +1465,87 @@ export function AdminDashboard({
               ))}
             </div>
           </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span className="tabular-nums">
+              Showing <strong className="text-slate-900">{filteredMedicines.length}</strong> of{' '}
+              {inventoryStats.totalSkus} inventory items
+            </span>
+            {(searchTerm ||
+              groupFilter !== 'all' ||
+              statusFilter !== 'all' ||
+              categoryFilter !== 'All' ||
+              classificationFilter !== 'All' ||
+              manufacturerFilter !== 'All' ||
+              onlyWithImages) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setGroupFilter('all');
+                  setStatusFilter('all');
+                  setCategoryFilter('All');
+                  setClassificationFilter('All');
+                  setManufacturerFilter('All');
+                  setOnlyWithImages(false);
+                }}
+                className="text-emerald-700 font-semibold hover:underline cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            )}
+          </div>
         </div>
 
         {medicines.length === 0 ? (
           <div className="p-12 text-center">
             <PackagePlus className="w-8 h-8 text-slate-300 mx-auto mb-3" />
             <p className="text-sm font-semibold text-slate-900">
-              No medications in inventory yet
+              No products in inventory yet
             </p>
             <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-              Add your first medication batch manually or load the sample pharmacy catalog with 7 days of sales history to explore expiration alerts and profit reports.
+              Load the 150-product catalog (Milk &amp; Nutrition, Vitamins, OTC &amp; Rx) or add your first medication batch manually.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
+                onClick={handleLoad150Catalog}
+                disabled={seedingCatalog150 || seeding}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer disabled:opacity-50"
+              >
+                <Database className="w-4 h-4" />
+                {seedingCatalog150
+                  ? 'Loading 150 Products...'
+                  : 'Load 150 Products (Milk, Vitamins, OTC & Rx)'}
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setEditingMed(null);
+                  setSelectedReferenceItem(null);
                   setModalOpen(true);
                 }}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
               >
                 <PackagePlus className="w-4 h-4" />
-                Add First Medicine
+                Add Manually
               </button>
               <button
                 type="button"
                 onClick={handleSeed}
-                disabled={seeding}
+                disabled={seeding || seedingCatalog150}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer disabled:opacity-50"
               >
                 <Database className="w-4 h-4" />
-                {seeding ? 'Seeding Database...' : 'Load Sample Pharmacy Data'}
+                {seeding ? 'Seeding Database...' : 'Load Sample (12) + Sales'}
               </button>
             </div>
           </div>
         ) : filteredMedicines.length === 0 ? (
           <div className="p-10 text-center">
-            <p className="text-sm font-medium text-slate-900">No batches match this filter</p>
+            <p className="text-sm font-medium text-slate-900">No products match this filter</p>
             <p className="text-xs text-slate-500 mt-1">
-              Clear your search or switch to All to view full inventory.
+              Clear your search or reset filters to view full inventory.
             </p>
           </div>
         ) : inventoryViewMode === 'cards' ? (
@@ -1308,9 +1562,11 @@ export function AdminDashboard({
               const restockDelta = packaging.hasPackaging ? packaging.pcsPerBox : 25;
               const confirmingDelete = confirmDeleteId === med.id;
               const productImg = resolveMedicineImageUrl(med);
+              const isMilk = med.category === 'Milk & Nutrition';
               const isVitamin =
-                classification === 'Vitamins & Supplements' ||
-                med.category === 'Supplements';
+                !isMilk &&
+                (classification === 'Vitamins & Supplements' ||
+                  med.category === 'Supplements');
 
               return (
                 <div
@@ -1382,12 +1638,20 @@ export function AdminDashboard({
                           className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
                             med.requiresPrescription
                               ? 'bg-red-50 text-red-700 border border-red-200'
+                              : isMilk
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
                               : isVitamin
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : 'bg-sky-50 text-sky-700 border border-sky-200'
                           }`}
                         >
-                          {med.requiresPrescription ? 'Rx' : isVitamin ? 'Vitamin' : 'OTC'}
+                          {med.requiresPrescription
+                            ? 'Rx'
+                            : isMilk
+                            ? 'Milk'
+                            : isVitamin
+                            ? 'Vitamin'
+                            : 'OTC'}
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5">

@@ -22,7 +22,7 @@ import {
   PRODUCT_CLASSIFICATIONS,
   sanitizeId,
 } from '../lib/pharmacyUtils';
-import { getSeedMedicines, getSeedSales } from '../lib/seedData';
+import { getSeedMedicines, getSeedSales, getStarter150Catalog } from '../lib/seedData';
 import {
   AlertAcknowledgment,
   AlertType,
@@ -561,3 +561,49 @@ export async function seedSampleData(adminUid: string, adminName: string): Promi
     handleFirestoreError(err, OperationType.WRITE, 'medicines/seed');
   }
 }
+
+export async function seedStarterCatalog150(
+  adminUid: string,
+  existingMedicines: Medicine[]
+): Promise<number> {
+  const catalog = getStarter150Catalog(new Date());
+  const existingSkus = new Set(
+    existingMedicines.map((m) => m.sku.trim().toUpperCase())
+  );
+  const existingIds = new Set(existingMedicines.map((m) => m.id));
+
+  const toInsert = catalog.filter(
+    (item) =>
+      !existingSkus.has(item.sku.trim().toUpperCase()) && !existingIds.has(item.id)
+  );
+
+  if (toInsert.length === 0) {
+    return 0;
+  }
+
+  const chunkSize = 400;
+  try {
+    for (let i = 0; i < toInsert.length; i += chunkSize) {
+      const chunk = toInsert.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const { id, ...formValues } = item;
+        const clean = sanitizeMedicinePayload(formValues);
+        batch.set(doc(db, 'medicines', id), {
+          id,
+          ...clean,
+          pharmacyBranch: 'main',
+          createdBy: adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'medicines/catalog_150');
+  }
+
+  return toInsert.length;
+}
+

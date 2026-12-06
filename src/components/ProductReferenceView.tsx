@@ -28,7 +28,7 @@ interface ProductReferenceViewProps {
   onAddFromReference: (item: DrugReferenceEntry) => void;
 }
 
-type ReferenceGroupFilter = 'all' | 'rx' | 'otc' | 'vitamins';
+type ReferenceGroupFilter = 'all' | 'milk' | 'vitamins' | 'otc' | 'rx';
 
 export function ProductReferenceView({
   medicines,
@@ -62,12 +62,15 @@ export function ProductReferenceView({
   };
 
   const stats = useMemo(() => {
+    let milkCount = 0;
     let rxCount = 0;
     let otcCount = 0;
     let vitaminCount = 0;
 
     for (const entry of PH_DRUG_FORMULARY) {
-      if (
+      if (entry.category === 'Milk & Nutrition') {
+        milkCount += 1;
+      } else if (
         entry.productClassification === 'Vitamins & Supplements' ||
         entry.category === 'Supplements'
       ) {
@@ -81,6 +84,7 @@ export function ProductReferenceView({
 
     return {
       total: PH_DRUG_FORMULARY.length,
+      milkCount,
       rxCount,
       otcCount,
       vitaminCount,
@@ -111,20 +115,18 @@ export function ProductReferenceView({
     const q = searchTerm.trim().toLowerCase();
 
     return PH_DRUG_FORMULARY.filter((entry) => {
-      if (groupFilter === 'rx' && !entry.requiresPrescription) return false;
-      if (
-        groupFilter === 'otc' &&
-        (entry.requiresPrescription ||
-          entry.productClassification === 'Vitamins & Supplements' ||
-          entry.category === 'Supplements')
-      ) {
+      const isMilk = entry.category === 'Milk & Nutrition';
+      const isVitamin =
+        !isMilk &&
+        (entry.productClassification === 'Vitamins & Supplements' ||
+          entry.category === 'Supplements');
+
+      if (groupFilter === 'milk' && !isMilk) return false;
+      if (groupFilter === 'rx' && (isMilk || !entry.requiresPrescription)) return false;
+      if (groupFilter === 'otc' && (isMilk || isVitamin || entry.requiresPrescription)) {
         return false;
       }
-      if (
-        groupFilter === 'vitamins' &&
-        entry.productClassification !== 'Vitamins & Supplements' &&
-        entry.category !== 'Supplements'
-      ) {
+      if (groupFilter === 'vitamins' && !isVitamin) {
         return false;
       }
 
@@ -234,13 +236,13 @@ export function ProductReferenceView({
             Product Reference Catalog
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Built-in Philippine pharmacy reference ({stats.total} Rx drugs, OTC medications, and vitamins). Upload or change product photos anytime before adding to stock.
+            Built-in Philippine pharmacy reference ({stats.total} Rx drugs, OTC medications, vitamins &amp; milk formulas). Upload or change product photos anytime before adding to stock.
           </p>
         </div>
       </div>
 
       {/* Category Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
         <button
           type="button"
           onClick={() => setGroupFilter('all')}
@@ -259,16 +261,30 @@ export function ProductReferenceView({
 
         <button
           type="button"
-          onClick={() => setGroupFilter('rx')}
+          onClick={() => setGroupFilter('milk')}
           className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'rx'
+            groupFilter === 'milk'
               ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <p className="text-xs font-medium text-slate-500">Rx Prescription Drugs</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.rxCount}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Antibiotics, maintenance &amp; Rx</p>
+          <p className="text-xs font-medium text-slate-500">Milk &amp; Nutrition</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.milkCount}</p>
+          <p className="text-[11px] text-slate-500 mt-1">Infant, kids &amp; adult milk</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setGroupFilter('vitamins')}
+          className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+            groupFilter === 'vitamins'
+              ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300'
+          }`}
+        >
+          <p className="text-xs font-medium text-slate-500">Vitamins &amp; Supplements</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.vitaminCount}</p>
+          <p className="text-[11px] text-slate-500 mt-1">Immunity, kids &amp; multivitamins</p>
         </button>
 
         <button
@@ -287,16 +303,16 @@ export function ProductReferenceView({
 
         <button
           type="button"
-          onClick={() => setGroupFilter('vitamins')}
+          onClick={() => setGroupFilter('rx')}
           className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
-            groupFilter === 'vitamins'
+            groupFilter === 'rx'
               ? 'bg-emerald-50 border-emerald-300 ring-1 ring-emerald-500/20'
               : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <p className="text-xs font-medium text-slate-500">Vitamins &amp; Supplements</p>
-          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.vitaminCount}</p>
-          <p className="text-[11px] text-slate-500 mt-1">Immunity, kids &amp; multivitamins</p>
+          <p className="text-xs font-medium text-slate-500">Rx Prescription Drugs</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{stats.rxCount}</p>
+          <p className="text-[11px] text-slate-500 mt-1">Antibiotics, maintenance &amp; Rx</p>
         </button>
       </div>
 
@@ -437,6 +453,8 @@ export function ProductReferenceView({
                         className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
                           item.requiresPrescription
                             ? 'bg-red-50 text-red-700 border border-red-200'
+                            : item.category === 'Milk & Nutrition'
+                            ? 'bg-amber-50 text-amber-800 border border-amber-200'
                             : item.productClassification === 'Vitamins & Supplements'
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : 'bg-sky-50 text-sky-700 border border-sky-200'
@@ -444,6 +462,8 @@ export function ProductReferenceView({
                       >
                         {item.requiresPrescription
                           ? 'Rx'
+                          : item.category === 'Milk & Nutrition'
+                          ? 'Milk'
                           : item.productClassification === 'Vitamins & Supplements'
                           ? 'Vitamin'
                           : 'OTC'}

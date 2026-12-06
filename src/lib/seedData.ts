@@ -1,5 +1,6 @@
 import { MedicineFormValues, PaymentMethod, SaleItem } from '../types/pharmacy';
-import { addDaysToDateString } from './pharmacyUtils';
+import { DrugReferenceEntry, PH_DRUG_FORMULARY } from './drugFormulary';
+import { addDaysToDateString, sanitizeId } from './pharmacyUtils';
 
 export interface SeedMedicineSpec extends MedicineFormValues {
   id: string;
@@ -275,6 +276,127 @@ export function getSeedMedicines(today: Date = new Date()): SeedMedicineSpec[] {
       requiresPrescription: false,
     },
   ];
+}
+
+function entryToSeedSpec(
+  entry: DrugReferenceEntry,
+  idx: number,
+  today: Date
+): SeedMedicineSpec {
+  const safeBanigPerBox = Math.max(1, Math.round(entry.banigPerBox || 1));
+  const safePcsPerBanig = Math.max(1, Math.round(entry.pcsPerBanig || 1));
+  const pcsPerBox = safeBanigPerBox * safePcsPerBanig;
+  const hasBlister = safeBanigPerBox > 1 || safePcsPerBanig > 1;
+
+  const boxCount = hasBlister ? 2 + (idx % 4) : 0;
+  const quantity = hasBlister ? boxCount * pcsPerBox : 12 + (idx % 18);
+  const minStockLevel = hasBlister ? Math.max(10, Math.min(pcsPerBox, 40)) : 5;
+
+  // Stagger future expirations realistically across 24 to 540 days
+  const daysAhead =
+    idx % 25 === 0 ? 22 + (idx % 7) : 65 + ((idx * 17) % 460);
+
+  const skuClean = entry.sku.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toUpperCase();
+  const batchNumber = `B26-${skuClean}-${String((idx % 9) + 1).padStart(2, '0')}`;
+
+  return {
+    id: sanitizeId(`cat_${entry.sku.toLowerCase()}`),
+    name: entry.name,
+    genericName: entry.genericName,
+    sku: entry.sku.toUpperCase(),
+    category: entry.category,
+    productClassification: entry.productClassification,
+    dosageForm: entry.dosageForm,
+    strength: entry.strength,
+    batchNumber,
+    manufacturer: entry.manufacturer,
+    storageLocation: entry.storageLocation,
+    imageUrl: entry.imageUrl || '',
+    quantity,
+    boxCount,
+    banigPerBox: safeBanigPerBox,
+    pcsPerBanig: safePcsPerBanig,
+    minStockLevel,
+    costPrice: entry.costPrice,
+    sellingPrice: entry.sellingPrice,
+    expirationDate: addDaysToDateString(today, daysAhead),
+    requiresPrescription: entry.requiresPrescription,
+  };
+}
+
+export function getStarter150Catalog(today: Date = new Date()): SeedMedicineSpec[] {
+  const prioritizeImages = (list: DrugReferenceEntry[]) =>
+    [...list].sort((a, b) => {
+      const imgDiff = Number(Boolean(b.imageUrl)) - Number(Boolean(a.imageUrl));
+      return imgDiff !== 0 ? imgDiff : a.name.localeCompare(b.name);
+    });
+
+  const milkEntries = prioritizeImages(
+    PH_DRUG_FORMULARY.filter((e) => e.category === 'Milk & Nutrition')
+  );
+  const vitaminEntries = prioritizeImages(
+    PH_DRUG_FORMULARY.filter(
+      (e) =>
+        e.category !== 'Milk & Nutrition' &&
+        (e.productClassification === 'Vitamins & Supplements' ||
+          e.category === 'Supplements')
+    )
+  );
+  const otcEntries = prioritizeImages(
+    PH_DRUG_FORMULARY.filter(
+      (e) =>
+        e.category !== 'Milk & Nutrition' &&
+        e.productClassification !== 'Vitamins & Supplements' &&
+        e.category !== 'Supplements' &&
+        !e.requiresPrescription
+    )
+  );
+  const rxEntries = prioritizeImages(
+    PH_DRUG_FORMULARY.filter(
+      (e) =>
+        e.category !== 'Milk & Nutrition' &&
+        e.productClassification !== 'Vitamins & Supplements' &&
+        e.category !== 'Supplements' &&
+        e.requiresPrescription
+    )
+  );
+
+  const selected: DrugReferenceEntry[] = [];
+  const usedSkus = new Set<string>();
+
+  const take = (pool: DrugReferenceEntry[], count: number) => {
+    for (const item of pool) {
+      if (selected.length >= 150) break;
+      const key = item.sku.trim().toUpperCase();
+      if (usedSkus.has(key)) continue;
+      selected.push(item);
+      usedSkus.add(key);
+      if (pool === milkEntries && selected.filter((s) => s.category === 'Milk & Nutrition').length >= count) break;
+    }
+  };
+
+  const pushExact = (pool: DrugReferenceEntry[], target: number) => {
+    let added = 0;
+    for (const item of pool) {
+      if (added >= target) break;
+      const key = item.sku.trim().toUpperCase();
+      if (usedSkus.has(key)) continue;
+      selected.push(item);
+      usedSkus.add(key);
+      added += 1;
+    }
+  };
+
+  pushExact(milkEntries, 30);
+  pushExact(vitaminEntries, 45);
+  pushExact(otcEntries, 50);
+  pushExact(rxEntries, 25);
+
+  if (selected.length < 150) {
+    take(PH_DRUG_FORMULARY, 150 - selected.length);
+  }
+
+  return selected.slice(0, 150).map((entry, idx) => entryToSeedSpec(entry, idx, today));
 }
 
 export interface SeedSaleSpec {

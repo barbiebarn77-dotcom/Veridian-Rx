@@ -76,6 +76,7 @@ const CATEGORIES = [
   'Allergy',
   'Dermatology',
   'Supplements',
+  'Milk & Nutrition',
   'Other',
 ];
 
@@ -540,9 +541,10 @@ export function MedicineModal({
                 <span className="text-[11px] font-medium text-slate-500 mr-1">Quick browse:</span>
                 {[
                   { label: `All Items (${PH_DRUG_FORMULARY.length})`, query: 'all' },
-                  { label: 'Rx Drugs', query: 'rx' },
-                  { label: 'OTC Items', query: 'otc' },
+                  { label: 'Milk & Nutrition', query: 'milk' },
                   { label: 'All Vitamins', query: 'vitamins' },
+                  { label: 'OTC Items', query: 'otc' },
+                  { label: 'Rx Drugs', query: 'rx' },
                 ].map((filter) => {
                   const isActive = drugSearchQuery.trim().toLowerCase() === filter.query;
                   return (
